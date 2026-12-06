@@ -1,246 +1,2666 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tennis Game — 网球小游戏</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ACE TENNIS · 王牌网球</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: #0b1f14; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: #fff; display: flex; flex-direction: column; align-items: center; min-height: 100vh; padding: 18px 12px 28px; }
-  h1 { font-size: 22px; letter-spacing: 2px; margin-bottom: 4px; }
-  h1 span { color: #c8f169; }
-  .sub { color: #9db8a4; font-size: 13px; margin-bottom: 12px; }
-  #wrap { position: relative; width: min(920px, 96vw); }
-  canvas { width: 100%; display: block; border-radius: 14px; box-shadow: 0 18px 50px rgba(0,0,0,.5); cursor: none; }
-  .hud { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 12px; }
-  .chip { background: #143325; border: 1px solid #245040; border-radius: 999px; padding: 7px 14px; font-size: 13px; }
-  .chip b { color: #c8f169; }
-  .controls { margin-top: 10px; color: #9db8a4; font-size: 13px; text-align: center; line-height: 1.9; }
-  .controls b { color: #e8f5e9; background: #1e4632; border-radius: 6px; padding: 1px 7px; }
-  .btn { margin-top: 12px; background: #c8f169; color: #0b1f14; border: 0; border-radius: 999px; padding: 10px 26px; font-size: 15px; font-weight: 700; cursor: pointer; }
-  .btn:hover { filter: brightness(1.08); }
+  * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+  html, body {
+    width: 100%; height: 100%;
+    background: radial-gradient(circle at center, #0f172a 0%, #050814 100%);
+    overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  #wrap {
+    position: relative;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  canvas {
+    display: block;
+    cursor: pointer;
+  }
 </style>
 </head>
 <body>
-<h1>🎾 Tennis <span>Game</span></h1>
-<p class="sub">你（下方，绿色）在打 AI 对手 —— 先赢 3 局者胜</p>
-<div id="wrap"><canvas id="game" width="920" height="560"></canvas></div>
-<div class="hud">
-  <div class="chip">比分 <b id="score">0 : 0</b></div>
-  <div class="chip">局数 <b id="games">0 - 0</b></div>
-  <div class="chip">回合 <b id="rally">0</b></div>
-  <div class="chip">球速 <b id="speed">—</b></div>
+<div id="wrap">
+  <canvas id="gc"></canvas>
 </div>
-<p class="controls">
-  移动：<b>鼠标</b> / <b>←</b> <b>→</b> / <b>A</b> <b>D</b> &nbsp;·&nbsp; 发球 / 开始：<b>空格</b> &nbsp;·&nbsp; 暂停：<b>P</b> &nbsp;·&nbsp; 重开：<b>R</b><br>
-  提示：球打在拍子边缘会带角度，打在正中间会直来直去；站位决定回球方向。
-</p>
-<button class="btn" id="startBtn">开始比赛</button>
-
 <script>
-const cv = document.getElementById('game');
-const ctx = cv.getContext('2d');
-const W = 920, H = 560;
-const NET_Y = H / 2;
-const PADDLE_W = 110, PADDLE_H = 14;
-const BALL_R = 9;
-const PTS = ['0', '15', '30', '40'];
+"use strict";
 
-let player, ai, ball, state = 'ready'; // ready | play | point | over
-let pPts = 0, aPts = 0, pGames = 0, aGames = 0, rally = 0, winner = '';
-let serveTo = 'player'; // who serves next point
-let msg = '按空格发球';
-let flash = 0;
+// ============================================================
+// CANVAS & RESPONSIVE SCALING
+// ============================================================
+const W = 1200, H = 760;
+const cv = document.getElementById("gc");
+const cx = cv.getContext("2d");
+cv.width = W; cv.height = H;
 
-function resetPositions() {
-  player = { x: W / 2 - PADDLE_W / 2, y: H - 46 };
-  ai = { x: W / 2 - PADDLE_W / 2, y: 32 };
-  ball = { x: W / 2, y: serveTo === 'player' ? H - 70 : 70, vx: 0, vy: 0 };
+let viewScale = 1;
+function resize() {
+  const pad = 12;
+  const aw = window.innerWidth - pad, ah = window.innerHeight - pad;
+  const r = W / H;
+  let cw, ch;
+  if (aw / ah > r) { ch = ah; cw = ah * r; }
+  else { cw = aw; ch = aw / r; }
+  cv.style.width = cw + "px";
+  cv.style.height = ch + "px";
+  viewScale = cw / W;
 }
-function serve() {
-  if (state === 'over') { pPts = aPts = pGames = aGames = rally = 0; winner = ''; }
-  resetPositions();
-  const dir = serveTo === 'player' ? -1 : 1;
-  const speed = 5.2;
-  ball.vx = (Math.random() * 2 - 1) * 2.2;
-  ball.vy = dir * speed;
-  state = 'play';
-  msg = '';
-  document.getElementById('startBtn').style.display = 'none';
+resize();
+window.addEventListener("resize", resize);
+
+// ============================================================
+// REAL MARKET RACKET DATABASE (2025/2026 FLAGSHIP LINES)
+// ============================================================
+const BRANDS = [
+  {
+    id: "wilson", name: "Wilson", cn: "威尔胜", color: "#e31937", secondary: "#1a1a1d",
+    glow: "rgba(227,25,55,0.45)", tagline: "The Racket of Champions",
+    rackets: [
+      {
+        name: "Ultra 100 v5", series: "Ultra", headSize: 100, weight: 300, stiffness: 67, swingW: 322,
+        pattern: "16x19", balance: "4 pts HL",
+        power: 86, spin: 68, control: 68, speed: 74, sweet: 78,
+        frameColor: "#1d4ed8", frameAccent: "#38bdf8", gripColor: "#0f172a",
+        desc: "双锥形强力拍框，轻松打出深远爆冲球",
+        perk: "爆发击球 +15% 球速"
+      },
+      {
+        name: "Clash 100 v3", series: "Clash", headSize: 100, weight: 295, stiffness: 55, swingW: 310,
+        pattern: "16x19", balance: "7 pts HL",
+        power: 68, spin: 72, control: 78, speed: 84, sweet: 92,
+        frameColor: "#dc2626", frameAccent: "#18181b", gripColor: "#27272a",
+        desc: "超柔拍框黑科技，极致护臂与超大容错甜区",
+        perk: "超大甜区 +22% 击球容错"
+      },
+      {
+        name: "Blade 98 v9", series: "Blade", headSize: 98, weight: 305, stiffness: 62, swingW: 320,
+        pattern: "16x19", balance: "4 pts HL",
+        power: 64, spin: 70, control: 92, speed: 70, sweet: 66,
+        frameColor: "#047857", frameAccent: "#34d399", gripColor: "#111827",
+        desc: "职业巡回赛热门，细腻手感与精准落点控制",
+        perk: "手术刀控球 -35% 落点散布"
+      },
+      {
+        name: "Pro Staff 97", series: "Pro Staff", headSize: 97, weight: 314, stiffness: 66, swingW: 325,
+        pattern: "16x19", balance: "7 pts HL",
+        power: 68, spin: 62, control: 96, speed: 60, sweet: 58,
+        frameColor: "#451a03", frameAccent: "#d97706", gripColor: "#1c1917",
+        desc: "经典传奇小拍面，重炮手的高稳定性标杆",
+        perk: "极致压线 +40% 精准度"
+      }
+    ]
+  },
+  {
+    id: "head", name: "HEAD", cn: "海德", color: "#10b981", secondary: "#111827",
+    glow: "rgba(16,185,129,0.45)", tagline: "Push Your Limits",
+    rackets: [
+      {
+        name: "Speed MP", series: "Speed", headSize: 100, weight: 300, stiffness: 60, swingW: 321,
+        pattern: "16x19", balance: "4 pts HL",
+        power: 75, spin: 76, control: 80, speed: 84, sweet: 80,
+        frameColor: "#e2e8f0", frameAccent: "#0f172a", gripColor: "#0f172a",
+        desc: "全场全能标杆，速度、力量与手感黄金平衡",
+        perk: "极速挥拍 +12% 跑动与回位"
+      },
+      {
+        name: "Radical MP", series: "Radical", headSize: 98, weight: 300, stiffness: 65, swingW: 323,
+        pattern: "16x19", balance: "6 pts HL",
+        power: 70, spin: 72, control: 88, speed: 74, sweet: 72,
+        frameColor: "#ea580c", frameAccent: "#fb923c", gripColor: "#1f2937",
+        desc: "全能控制利器，多变节奏与精准切球",
+        perk: "战术全能 切削与平击兼修"
+      },
+      {
+        name: "Extreme MP", series: "Extreme", headSize: 100, weight: 300, stiffness: 68, swingW: 322,
+        pattern: "16x19", balance: "4 pts HL",
+        power: 78, spin: 90, control: 68, speed: 75, sweet: 76,
+        frameColor: "#a3e635", frameAccent: "#365314", gripColor: "#1a2e05",
+        desc: "旋转机器拍框设计，制造超高过网弧线",
+        perk: "暴烈上旋 +20% 落地弹跳"
+      },
+      {
+        name: "Gravity MP", series: "Gravity", headSize: 100, weight: 295, stiffness: 62, swingW: 318,
+        pattern: "16x20", balance: "4 pts HL",
+        power: 72, spin: 78, control: 82, speed: 74, sweet: 86,
+        frameColor: "#0891b2", frameAccent: "#f43f5e", gripColor: "#0f172a",
+        desc: "水滴形大甜区拍头，底线猛抽稳定上台",
+        perk: "水滴甜区 +18% 甜区判定"
+      }
+    ]
+  },
+  {
+    id: "babolat", name: "Babolat", cn: "百保力", color: "#facc15", secondary: "#1e293b",
+    glow: "rgba(250,204,21,0.45)", tagline: "Play To Be Wild",
+    rackets: [
+      {
+        name: "Pure Drive", series: "Pure Drive", headSize: 100, weight: 300, stiffness: 69, swingW: 324,
+        pattern: "16x19", balance: "4 pts HL",
+        power: 95, spin: 72, control: 64, speed: 74, sweet: 80,
+        frameColor: "#1d4ed8", frameAccent: "#60a5fa", gripColor: "#0f172a",
+        desc: "动力之王，高硬度拍框带来爆炸性发球与正手",
+        perk: "重炮轰击 发球与平击威力MAX"
+      },
+      {
+        name: "Pure Aero", series: "Pure Aero", headSize: 100, weight: 300, stiffness: 66, swingW: 323,
+        pattern: "16x19", balance: "4 pts HL",
+        power: 80, spin: 97, control: 70, speed: 80, sweet: 76,
+        frameColor: "#eab308", frameAccent: "#18181b", gripColor: "#18181b",
+        desc: "破风空气动力学拍框，地表最强上旋统治力",
+        perk: "旋风之王 极致上旋下坠+弹跳"
+      },
+      {
+        name: "Pure Strike 98", series: "Pure Strike", headSize: 98, weight: 305, stiffness: 67, swingW: 322,
+        pattern: "16x19", balance: "6 pts HL",
+        power: 74, spin: 74, control: 90, speed: 74, sweet: 68,
+        frameColor: "#f8fafc", frameAccent: "#ef4444", gripColor: "#1e293b",
+        desc: "精准锋芒，快节奏对攻中直接撕开角度",
+        perk: "锐利突击 高速精准变线"
+      }
+    ]
+  },
+  {
+    id: "yonex", name: "YONEX", cn: "尤尼克斯", color: "#3b82f6", secondary: "#ef4444",
+    glow: "rgba(59,130,246,0.45)", tagline: "Far Beyond Ordinary",
+    rackets: [
+      {
+        name: "EZONE 100 (8th)", series: "EZONE", headSize: 100, weight: 300, stiffness: 64, swingW: 317,
+        pattern: "16x19", balance: "4 pts HL",
+        power: 84, spin: 76, control: 78, speed: 80, sweet: 90,
+        frameColor: "#0284c7", frameAccent: "#7dd3fc", gripColor: "#0f172a",
+        desc: "ISOMETRIC方形拍头，柔和减震兼具爆炸回弹",
+        perk: "方形甜区 易上手高容错威力"
+      },
+      {
+        name: "VCORE 100 (8th)", series: "VCORE", headSize: 100, weight: 300, stiffness: 65, swingW: 322,
+        pattern: "16x19", balance: "4 pts HL",
+        power: 76, spin: 92, control: 76, speed: 80, sweet: 80,
+        frameColor: "#dc2626", frameAccent: "#1e3a8a", gripColor: "#111827",
+        desc: "2026新款旋转利器，高净过网与强力咬球",
+        perk: "疾速咬球 +20% 过网弧线安全度"
+      },
+      {
+        name: "VCORE 98", series: "VCORE", headSize: 98, weight: 305, stiffness: 63, swingW: 320,
+        pattern: "16x19", balance: "7 pts HL",
+        power: 70, spin: 86, control: 86, speed: 76, sweet: 70,
+        frameColor: "#b91c1c", frameAccent: "#facc15", gripColor: "#18181b",
+        desc: "进阶旋转控球拍，斜线大角度神拍",
+        perk: "锐角旋转 边线控球强化"
+      },
+      {
+        name: "EZONE 98", series: "EZONE", headSize: 98, weight: 305, stiffness: 62, swingW: 318,
+        pattern: "16x19", balance: "7 pts HL",
+        power: 76, spin: 76, control: 86, speed: 78, sweet: 78,
+        frameColor: "#1d4ed8", frameAccent: "#38bdf8", gripColor: "#0f172a",
+        desc: "清脆包裹感与快节奏底线压迫力的完美结合",
+        perk: "敏捷进攻 兼顾甜区与控球"
+      }
+    ]
+  },
+  {
+    id: "dunlop", name: "Dunlop", cn: "邓禄普", color: "#f97316", secondary: "#18181b",
+    glow: "rgba(249,115,22,0.45)", tagline: "Love The Game",
+    rackets: [
+      {
+        name: "CX 200", series: "CX", headSize: 98, weight: 305, stiffness: 62, swingW: 322,
+        pattern: "16x19", balance: "7 pts HL",
+        power: 64, spin: 68, control: 94, speed: 72, sweet: 66,
+        frameColor: "#dc2626", frameAccent: "#18181b", gripColor: "#18181b",
+        desc: "纯正盒式拍框控制系，指哪打哪的精密手感",
+        perk: "盒式控球 -32% 失误出界率"
+      },
+      {
+        name: "FX 500", series: "FX", headSize: 100, weight: 300, stiffness: 67, swingW: 323,
+        pattern: "16x19", balance: "4 pts HL",
+        power: 88, spin: 76, control: 70, speed: 78, sweet: 80,
+        frameColor: "#2563eb", frameAccent: "#93c5fd", gripColor: "#0f172a",
+        desc: "Power Boost+ 宽框加持，轻松打出深重底线球",
+        perk: "能量波纹 +14% 回球深度"
+      },
+      {
+        name: "CX 400 Tour", series: "CX", headSize: 100, weight: 300, stiffness: 64, swingW: 319,
+        pattern: "16x19", balance: "4 pts HL",
+        power: 75, spin: 76, control: 84, speed: 80, sweet: 82,
+        frameColor: "#b91c1c", frameAccent: "#fca5a5", gripColor: "#1f2937",
+        desc: "100拍面控球均衡型，挥重轻快易驾驭",
+        perk: "灵巧均衡 全面无短板"
+      }
+    ]
+  }
+];
+
+// ============================================================
+// CUTE CHARACTERS & COURT SURFACES
+// ============================================================
+const CHARACTERS = [
+  {
+    id: "sunny", name: "小晴 Sunny", title: "元气少女",
+    hairStyle: "twintails", hairColor: "#4a2c18", skin: "#ffe0c4",
+    outfitPrimary: "#ff6b8b", outfitSecondary: "#fff1f2", accessory: "visor", accColor: "#fb7185",
+    eyeColor: "#3b2314", desc: "扎着俏皮双马尾的活力甜心"
+  },
+  {
+    id: "max", name: "麦克斯 Max", title: "疾风少年",
+    hairStyle: "spiky", hairColor: "#1e293b", skin: "#ffd6b0",
+    outfitPrimary: "#0ea5e9", outfitSecondary: "#e0f2fe", accessory: "headband", accColor: "#38bdf8",
+    eyeColor: "#0f172a", desc: "热血爱笑的发带网球小将"
+  },
+  {
+    id: "cherry", name: "樱桃 Cherry", title: "甜酷偶像",
+    hairStyle: "buns", hairColor: "#ec4899", skin: "#ffe5d0",
+    outfitPrimary: "#8b5cf6", outfitSecondary: "#f3e8ff", accessory: "ribbon", accColor: "#f472b6",
+    eyeColor: "#4c1d95", desc: "双丸子头配蝴蝶结的球场精灵"
+  },
+  {
+    id: "leo", name: "雷欧 Leo", title: "冷静王牌",
+    hairStyle: "cap", hairColor: "#92400e", skin: "#fcd3af",
+    outfitPrimary: "#10b981", outfitSecondary: "#ecfdf5", accessory: "cap", accColor: "#059669",
+    eyeColor: "#1e293b", desc: "反戴棒球帽的帅萌底线大师"
+  }
+];
+
+const COURTS = [
+  {
+    id: "hard", name: "阳光硬地", sub: "US / AO Open",
+    skyTop: "#1d4ed8", skyMid: "#60a5fa", skyBot: "#dbeafe",
+    surroundA: "#166534", surroundB: "#15803d",
+    courtA: "#1d4ed8", courtB: "#2563eb", lineCol: "#ffffff",
+    restitution: 0.76, friction: 0.89, dustCol: "#e0f2fe", night: false,
+    desc: "标准弹跳 · 攻守均衡"
+  },
+  {
+    id: "clay", name: "罗兰红土", sub: "Roland-Garros",
+    skyTop: "#c2410c", skyMid: "#fb923c", skyBot: "#fef3c7",
+    surroundA: "#7c2d12", surroundB: "#9a3412",
+    courtA: "#c2410c", courtB: "#ea580c", lineCol: "#fff7ed",
+    restitution: 0.83, friction: 0.77, dustCol: "#fdba74", night: false,
+    desc: "高弹慢速 · 上旋神器"
+  },
+  {
+    id: "grass", name: "温网草地", sub: "Wimbledon",
+    skyTop: "#0369a1", skyMid: "#7dd3fc", skyBot: "#ecfeff",
+    surroundA: "#14532d", surroundB: "#166534",
+    courtA: "#15803d", courtB: "#16a34a", lineCol: "#ffffff",
+    restitution: 0.65, friction: 0.94, dustCol: "#bbf7d0", night: false,
+    desc: "低弹极速 · 切削杀器"
+  },
+  {
+    id: "night", name: "星夜大满贯", sub: "Night Stadium",
+    skyTop: "#020617", skyMid: "#0f172a", skyBot: "#1e1b4b",
+    surroundA: "#0f172a", surroundB: "#1e293b",
+    courtA: "#1e1b4b", courtB: "#312e81", lineCol: "#e0e7ff",
+    restitution: 0.78, friction: 0.90, dustCol: "#a5b4fc", night: true,
+    desc: "璀璨灯光 · 霓虹夜战"
+  }
+];
+
+const DIFFS = [
+  { name: "新秀 ROOKIE", stars: "★☆☆", desc: "AI 跑位较慢，适合轻松热身", color: "#34d399", react: 0.35, speed: 4.3, err: 0.95, pwrScale: 0.82 },
+  { name: "大师 PRO", stars: "★★☆", desc: "AI 攻防均衡，体验真实拉锯战", color: "#fbbf24", react: 0.16, speed: 5.5, err: 0.52, pwrScale: 0.95 },
+  { name: "大满贯 SLAM", stars: "★★★", desc: "AI 预判迅捷，底线变线凶狠", color: "#f87171", react: 0.05, speed: 6.8, err: 0.24, pwrScale: 1.08 }
+];
+
+// ============================================================
+// GAME STATE & INPUT
+// ============================================================
+const STATE = {
+  TITLE: 0,
+  EQUIP: 1,     // Brand + Racket + Character + Court + Difficulty unified rich armory!
+  SERVING: 2,
+  PLAY: 3,
+  POINT_END: 4,
+  MATCH_OVER: 5,
+  PAUSED: 6
+};
+
+const gs = {
+  state: STATE.TITLE,
+  equipTab: 0, // 0: 品牌与球拍, 1: 角色与场地难度
+  brandIdx: 0,
+  racketIdx: 0,
+  charIdx: 0,
+  courtIdx: 0,
+  diffIdx: 1,
+  targetGames: 4, // 4局制快节奏单盘（可切换 4局 / 6局）
+  t: 0,
+  dt: 1 / 60,
+  muted: false,
+  // Match scoring
+  pScore: [0, 0],
+  pGames: [0, 0],
+  serving: 0,       // 0 = player, 1 = cpu
+  faults: 0,        // 0 = 1st serve, 1 = 2nd serve
+  servePow: 0,
+  serveDir: 1,
+  serveToss: 0,
+  deuce: false,
+  advantage: -1,
+  tiebreak: false,
+  tbPoints: [0, 0],
+  pointsPlayed: 0,
+  rallyCount: 0,
+  maxRally: 0,
+  aces: [0, 0],
+  winners: [0, 0],
+  lastShotSpeed: 0,
+  lastShotType: "",
+  lastWinner: -1,
+  callout: "",
+  calloutSub: "",
+  calloutColor: "#fff",
+  calloutTimer: 0,
+  pointTimer: 0,
+  matchMsg: "",
+  // Visual fx
+  shake: 0,
+  netRipple: 0,
+  crowdCheer: 0,
+  umpireLook: 0,
+  // Interactive clickable rects stored per frame
+  clickZones: []
+};
+
+const keys = {};
+const prevKeys = {};
+let mouse = { x: W / 2, y: H / 2, down: false, clicked: false };
+
+window.addEventListener("keydown", e => {
+  keys[e.code] = true;
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) {
+    e.preventDefault();
+  }
+});
+window.addEventListener("keyup", e => { keys[e.code] = false; });
+
+function kp(code) { return !!keys[code] && !prevKeys[code]; }
+
+cv.addEventListener("mousemove", e => {
+  const r = cv.getBoundingClientRect();
+  mouse.x = (e.clientX - r.left) / viewScale;
+  mouse.y = (e.clientY - r.top) / viewScale;
+});
+cv.addEventListener("mousedown", e => {
+  const r = cv.getBoundingClientRect();
+  mouse.x = (e.clientX - r.left) / viewScale;
+  mouse.y = (e.clientY - r.top) / viewScale;
+  mouse.down = true;
+  mouse.clicked = true;
+  initAudio();
+});
+window.addEventListener("mouseup", () => { mouse.down = false; });
+
+function registerZone(x, y, w, h, fn) {
+  gs.clickZones.push({ x, y, w, h, fn });
 }
-function beep(freq, dur = 0.06) {
-  try {
-    const ac = beep.ac || (beep.ac = new (window.AudioContext || window.webkitAudioContext)());
-    const o = ac.createOscillator(), g = ac.createGain();
-    o.frequency.value = freq; o.type = 'sine';
-    g.gain.setValueAtTime(0.12, ac.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + dur);
-    o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + dur);
-  } catch (e) {}
+function pointIn(mx, my, x, y, w, h) {
+  return mx >= x && mx <= x + w && my >= y && my <= y + h;
 }
-function pointTo(who) {
-  state = 'point';
-  if (who === 'player') { pPts++; msg = '你得分！'; beep(880, .12); }
-  else { aPts++; msg = 'AI 得分'; beep(220, .12); }
-  rally = 0;
-  // tennis game scoring
-  if ((pPts >= 4 || aPts >= 4) && Math.abs(pPts - aPts) >= 2) {
-    if (pPts > aPts) { pGames++; serveTo = 'ai'; } else { aGames++; serveTo = 'player'; }
-    pPts = aPts = 0;
-    msg += pGames > aGames ? '  ·  你赢下一局！' : '  ·  AI 赢下一局';
-    if (pGames >= 3 || aGames >= 3) {
-      winner = pGames >= 3 ? '你赢了整场比赛！🏆' : 'AI 赢了整场比赛';
-      state = 'over';
-      document.getElementById('startBtn').style.display = 'inline-block';
-      document.getElementById('startBtn').textContent = '再打一场';
+
+// ============================================================
+// AUDIO ENGINE (WEB AUDIO SYNTHESIS)
+// ============================================================
+let audioCtx = null;
+function initAudio() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) audioCtx = new AC();
+  }
+  if (audioCtx && audioCtx.state === "suspended") {
+    audioCtx.resume().catch(() => {});
+  }
+}
+
+function tone(freq, dur = 0.08, type = "sine", vol = 0.14, slide = 0) {
+  if (gs.muted || !audioCtx) return;
+  const now = audioCtx.currentTime;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, now);
+  if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(40, freq + slide), now + dur);
+  g.gain.setValueAtTime(vol, now);
+  g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(now); o.stop(now + dur);
+}
+
+function sfxHit(isSweet, shotType) {
+  if (gs.muted || !audioCtx) return;
+  if (isSweet) {
+    tone(shotType === "topspin" ? 420 : shotType === "slice" ? 560 : 340, 0.09, "triangle", 0.24, -140);
+    tone(1100, 0.05, "sine", 0.12, -500);
+  } else {
+    tone(220, 0.08, "sawtooth", 0.12, -80);
+  }
+}
+function sfxBounce(surfaceId) {
+  const f = surfaceId === "clay" ? 210 : surfaceId === "grass" ? 280 : 320;
+  tone(f, 0.06, "sine", 0.16, -90);
+}
+function sfxNet() { tone(130, 0.15, "triangle", 0.18, -50); }
+function sfxFault() { tone(240, 0.14, "sawtooth", 0.1, -60); setTimeout(() => tone(180, 0.2, "sawtooth", 0.1), 120); }
+function sfxPoint(win) {
+  if (win) {
+    tone(523, 0.12, "sine", 0.16);
+    setTimeout(() => tone(659, 0.12, "sine", 0.16), 100);
+    setTimeout(() => tone(784, 0.24, "sine", 0.18), 200);
+  } else {
+    tone(392, 0.14, "sine", 0.12);
+    setTimeout(() => tone(311, 0.24, "sine", 0.12), 130);
+  }
+}
+function sfxMenu(hi = false) { tone(hi ? 740 : 540, 0.05, "sine", 0.08); }
+
+// ============================================================
+// ENVIRONMENT & VFX POOLS
+// ============================================================
+const clouds = Array.from({ length: 9 }, (_, i) => ({
+  x: (i * 170) % W,
+  y: 28 + Math.random() * 68,
+  w: 80 + Math.random() * 90,
+  spd: 12 + Math.random() * 14,
+  op: 0.45 + Math.random() * 0.35
+}));
+
+const stars = Array.from({ length: 75 }, () => ({
+  x: Math.random() * W,
+  y: Math.random() * H * 0.22,
+  r: 0.8 + Math.random() * 1.6,
+  phase: Math.random() * Math.PI * 2
+}));
+
+const crowd = Array.from({ length: 240 }, (_, i) => ({
+  x: (i / 240) * W + (Math.random() - 0.5) * 14,
+  row: i % 4,
+  c: `hsl(${(i * 47) % 360}, 68%, ${52 + (i % 3) * 10}%)`,
+  hat: i % 3 === 0,
+  phase: Math.random() * Math.PI * 2
+}));
+
+let particles = [];
+let floatingTexts = [];
+let courtMarks = []; // Skid / bounce marks on court
+
+function addParticle(x, y, col, n = 8, sp = 120, life = 0.45, sz = 4, grav = 220) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const v = (0.3 + Math.random() * 0.85) * sp;
+    particles.push({
+      x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 35,
+      life, maxLife: life, color: col, size: sz * (0.6 + Math.random() * 0.7), grav
+    });
+  }
+}
+
+function addFloatingText(x, y, text, color = "#fff", size = 22, life = 0.95) {
+  floatingTexts.push({ x, y, text, color, size, life, maxLife: life, vy: -42 });
+}
+
+function addCourtMark(wx, wy, col) {
+  courtMarks.push({ wx, wy, col, life: 4.5, maxLife: 4.5 });
+  if (courtMarks.length > 24) courtMarks.shift();
+}
+
+function updateFX(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += p.grav * dt;
+    p.life -= dt;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+  for (let i = floatingTexts.length - 1; i >= 0; i--) {
+    const f = floatingTexts[i];
+    f.y += f.vy * dt;
+    f.vy *= 0.94;
+    f.life -= dt;
+    if (f.life <= 0) floatingTexts.splice(i, 1);
+  }
+  for (let i = courtMarks.length - 1; i >= 0; i--) {
+    courtMarks[i].life -= dt;
+    if (courtMarks[i].life <= 0) courtMarks.splice(i, 1);
+  }
+  if (gs.shake > 0) gs.shake = Math.max(0, gs.shake - dt * 28);
+  if (gs.netRipple > 0) gs.netRipple = Math.max(0, gs.netRipple - dt * 2.5);
+  if (gs.crowdCheer > 0) gs.crowdCheer = Math.max(0, gs.crowdCheer - dt * 0.7);
+  if (gs.calloutTimer > 0) gs.calloutTimer = Math.max(0, gs.calloutTimer - dt);
+}
+
+// ============================================================
+// 3D PERSPECTIVE PROJECTION
+// ============================================================
+function c2s(wx, wy, wz = 0) {
+  const camY = -21.2;
+  const camZ = 7.4;
+  const dist = Math.max(2.0, wy - camY);
+  const focal = 685;
+  const scale = focal / dist;
+  const sx = W * 0.5 + wx * scale * 1.02;
+  const sy = H * 0.225 + (camZ - wz) * scale * 0.67;
+  return { x: sx, y: sy, s: scale / 32, dist };
+}
+
+// ============================================================
+// ENTITIES: BALL, PLAYER, CPU
+// ============================================================
+const GRAVITY = 12.2;
+
+const ball = {
+  x: 0, y: -11.5, z: 1.0,
+  vx: 0, vy: 0, vz: 0,
+  spin: 0, // + = topspin, - = slice
+  shotType: "flat",
+  active: false,
+  inPlay: false,
+  isServe: false,
+  serveSide: 1, // +1 right, -1 left
+  lastHitBy: -1, // 0 = player, 1 = cpu
+  bounces: 0,
+  crossedNet: false,
+  trail: [],
+  rot: 0
+};
+
+const player = {
+  x: 1.8, y: -12.0, z: 0,
+  vx: 0, vy: 0,
+  swing: 0, swingType: "flat",
+  facing: 1,
+  expr: "normal", // normal, focus, happy, oops
+  exprTimer: 0,
+  runCycle: 0,
+  dustTimer: 0
+};
+
+const cpu = {
+  x: -1.8, y: 12.0, z: 0,
+  vx: 0, vy: 0,
+  targetX: 0, targetY: 11.8,
+  swing: 0, swingType: "flat",
+  facing: -1,
+  expr: "normal",
+  exprTimer: 0,
+  runCycle: 0,
+  charIdx: 2,
+  brandIdx: 2,
+  racketIdx: 1,
+  reactDelay: 0
+};
+
+function currentBrand() { return BRANDS[gs.brandIdx]; }
+function currentRacket() { return BRANDS[gs.brandIdx].rackets[gs.racketIdx]; }
+function currentChar() { return CHARACTERS[gs.charIdx]; }
+function currentCourt() { return COURTS[gs.courtIdx]; }
+function currentDiff() { return DIFFS[gs.diffIdx]; }
+
+function resetBall() {
+  ball.x = 0; ball.y = -11.5; ball.z = 1.0;
+  ball.vx = 0; ball.vy = 0; ball.vz = 0;
+  ball.spin = 0; ball.shotType = "flat";
+  ball.active = false; ball.inPlay = false; ball.isServe = false;
+  ball.lastHitBy = -1; ball.bounces = 0; ball.crossedNet = false;
+  ball.trail = [];
+}
+
+// ============================================================
+// TENNIS RULES & SCORING
+// ============================================================
+function getServeSide() {
+  const pts = gs.tiebreak ? (gs.tbPoints[0] + gs.tbPoints[1]) : (gs.pScore[0] + gs.pScore[1]);
+  return pts % 2 === 0 ? 1 : -1; // Even points: Deuce court (right for player = +x), Odd: Ad court (-x)
+}
+
+function getScoreLabel(i) {
+  if (gs.tiebreak) return String(gs.tbPoints[i]);
+  if (gs.deuce) {
+    if (gs.advantage === -1) return "40";
+    return gs.advantage === i ? "AD" : "40";
+  }
+  return ["0", "15", "30", "40"][Math.min(3, gs.pScore[i])];
+}
+
+function showCallout(title, sub = "", color = "#ffffff", dur = 1.4) {
+  gs.callout = title;
+  gs.calloutSub = sub;
+  gs.calloutColor = color;
+  gs.calloutTimer = dur;
+}
+
+function startMatch() {
+  gs.pScore = [0, 0];
+  gs.pGames = [0, 0];
+  gs.serving = 0;
+  gs.faults = 0;
+  gs.deuce = false;
+  gs.advantage = -1;
+  gs.tiebreak = false;
+  gs.tbPoints = [0, 0];
+  gs.pointsPlayed = 0;
+  gs.rallyCount = 0;
+  gs.maxRally = 0;
+  gs.aces = [0, 0];
+  gs.winners = [0, 0];
+  gs.lastShotSpeed = 0;
+  gs.lastShotType = "";
+  courtMarks = [];
+  particles = [];
+  floatingTexts = [];
+
+  // Assign distinct rival CPU character & racket
+  cpu.charIdx = (gs.charIdx + 1 + Math.floor(Math.random() * 2)) % CHARACTERS.length;
+  cpu.brandIdx = (gs.brandIdx + 2) % BRANDS.length;
+  cpu.racketIdx = Math.floor(Math.random() * BRANDS[cpu.brandIdx].rackets.length);
+
+  startServe(true);
+}
+
+function startServe(resetFault = true) {
+  if (resetFault) gs.faults = 0;
+  gs.state = STATE.SERVING;
+  gs.servePow = 0;
+  gs.serveDir = 1;
+  gs.serveToss = 0;
+  gs.rallyCount = 0;
+  resetBall();
+  const side = getServeSide(); // +1 = player's right (CPU's left)
+  ball.serveSide = side;
+  if (gs.serving === 0) {
+    player.x = side * 1.9;
+    player.y = -12.15;
+    cpu.x = -side * 2.2;
+    cpu.y = 11.9;
+    ball.x = player.x + 0.35;
+    ball.y = player.y + 0.25;
+    ball.z = 1.05;
+  } else {
+    cpu.x = -side * 1.9;
+    cpu.y = 12.15;
+    player.x = side * 2.2;
+    player.y = -11.9;
+    ball.x = cpu.x - 0.35;
+    ball.y = cpu.y - 0.25;
+    ball.z = 1.05;
+  }
+  player.expr = "normal";
+  cpu.expr = "normal";
+}
+
+function handleFault(reason = "FAULT!") {
+  ball.active = false;
+  sfxFault();
+  if (gs.faults === 0) {
+    gs.faults = 1;
+    showCallout(reason, "第二发球 2ND SERVE", "#fbbf24", 1.15);
+    gs.state = STATE.POINT_END;
+    gs.pointTimer = 0.95;
+    gs.lastWinner = -2; // Special code for 1st serve fault
+  } else {
+    // Double fault!
+    showCallout("DOUBLE FAULT!", "双误失分", "#f87171", 1.5);
+    pointScored(1 - gs.serving, "双误");
+  }
+}
+
+function pointScored(winner, reason = "") {
+  if (gs.state === STATE.POINT_END || gs.state === STATE.MATCH_OVER) return;
+  ball.active = false;
+  gs.state = STATE.POINT_END;
+  gs.lastWinner = winner;
+  gs.pointTimer = 1.7;
+  if (gs.rallyCount > gs.maxRally) gs.maxRally = gs.rallyCount;
+  if (gs.rallyCount >= 1) gs.winners[winner]++;
+
+  const win = winner === 0;
+  sfxPoint(win);
+  player.expr = win ? "happy" : "oops";
+  cpu.expr = win ? "oops" : "happy";
+  player.exprTimer = 1.8;
+  cpu.exprTimer = 1.8;
+  if (win) gs.crowdCheer = 1.2;
+
+  addParticle(W / 2, H * 0.4, win ? "#38bdf8" : "#fb7185", 24, 240, 0.75, 5, 160);
+
+  if (gs.tiebreak) {
+    gs.tbPoints[winner]++;
+    gs.pointsPlayed++;
+    if (gs.tbPoints[winner] >= 7 && gs.tbPoints[winner] - gs.tbPoints[1 - winner] >= 2) {
+      gs.pGames[winner]++;
+      finishMatch(winner);
+      return;
+    }
+    if (gs.pointsPlayed % 2 === 1) gs.serving = 1 - gs.serving;
+  } else if (gs.deuce) {
+    if (gs.advantage === winner) {
+      gs.pGames[winner]++;
+      gs.deuce = false;
+      gs.advantage = -1;
+      gs.pScore = [0, 0];
+      gs.serving = 1 - gs.serving;
+      if (checkSetWin(winner)) return;
+      showCallout(win ? "GAME YOU!" : "GAME CPU", `局分 ${gs.pGames[0]} - ${gs.pGames[1]}`, win ? "#4ade80" : "#f87171", 1.7);
+      return;
+    } else if (gs.advantage === -1) {
+      gs.advantage = winner;
+    } else {
+      gs.advantage = -1;
     }
   } else {
-    serveTo = who === 'player' ? 'ai' : 'player';
+    gs.pScore[winner]++;
+    if (gs.pScore[winner] >= 4) {
+      if (gs.pScore[0] >= 3 && gs.pScore[1] >= 3) {
+        gs.deuce = true;
+        gs.pScore = [3, 3];
+        gs.advantage = -1;
+      } else {
+        gs.pGames[winner]++;
+        gs.pScore = [0, 0];
+        gs.serving = 1 - gs.serving;
+        if (checkSetWin(winner)) return;
+        showCallout(win ? "GAME YOU!" : "GAME CPU", `局分 ${gs.pGames[0]} - ${gs.pGames[1]}`, win ? "#4ade80" : "#f87171", 1.7);
+        return;
+      }
+    }
   }
-  updateHud();
-  if (state !== 'over') setTimeout(() => { if (state === 'point') { state = 'ready'; msg = '按空格发球'; } }, 1100);
-}
-function scoreText() {
-  if (pPts >= 3 && aPts >= 3) {
-    if (pPts === aPts) return 'Deuce';
-    return pPts > aPts ? 'Adv 你' : 'Adv AI';
-  }
-  return PTS[pPts] + ' : ' + PTS[aPts];
-}
-function updateHud() {
-  document.getElementById('score').textContent = scoreText();
-  document.getElementById('games').textContent = pGames + ' - ' + aGames;
-  document.getElementById('rally').textContent = rally;
-  const sp = Math.hypot(ball.vx, ball.vy);
-  document.getElementById('speed').textContent = state === 'play' ? sp.toFixed(1) : '—';
-}
-function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
-function step() {
-  if (state !== 'play') return;
-  // AI: chase ball, with a little error and a speed cap
-  const aiTarget = ball.x - PADDLE_W / 2 + (Math.random() * 14 - 7);
-  const aiSpeed = 5.4 + Math.min(rally * 0.05, 1.6);
-  ai.x += clamp(aiTarget - ai.x, -aiSpeed, aiSpeed);
-  ai.x = clamp(ai.x, 8, W - PADDLE_W - 8);
-
-  ball.x += ball.vx; ball.y += ball.vy;
-  if (ball.x < BALL_R + 6) { ball.x = BALL_R + 6; ball.vx = Math.abs(ball.vx); beep(300, .04); }
-  if (ball.x > W - BALL_R - 6) { ball.x = W - BALL_R - 6; ball.vx = -Math.abs(ball.vx); beep(300, .04); }
-
-  // player paddle (bottom)
-  if (ball.vy > 0 && ball.y + BALL_R >= player.y && ball.y + BALL_R <= player.y + PADDLE_H + 10 &&
-      ball.x >= player.x - 4 && ball.x <= player.x + PADDLE_W + 4) {
-    const off = (ball.x - (player.x + PADDLE_W / 2)) / (PADDLE_W / 2); // -1..1
-    const sp = Math.min(Math.hypot(ball.vx, ball.vy) + 0.25, 11);
-    ball.vx = off * sp * 0.75;
-    ball.vy = -Math.sqrt(Math.max(sp * sp - ball.vx * ball.vx, 4));
-    ball.y = player.y - BALL_R;
-    rally++; beep(660, .05); flash = 6; updateHud();
+  if (reason !== "双误") {
+    showCallout(
+      win ? (reason === "ACE!" ? "⚡ ACE!" : "NICE POINT!") : "LOST POINT",
+      reason || `${getScoreLabel(0)} : ${getScoreLabel(1)}`,
+      win ? "#38bdf8" : "#fb7185",
+      1.5
+    );
   }
-  // AI paddle (top)
-  if (ball.vy < 0 && ball.y - BALL_R <= ai.y + PADDLE_H && ball.y - BALL_R >= ai.y - 10 &&
-      ball.x >= ai.x - 4 && ball.x <= ai.x + PADDLE_W + 4) {
-    const off = (ball.x - (ai.x + PADDLE_W / 2)) / (PADDLE_W / 2);
-    const sp = Math.min(Math.hypot(ball.vx, ball.vy) + 0.25, 11);
-    ball.vx = off * sp * 0.75;
-    ball.vy = Math.sqrt(Math.max(sp * sp - ball.vx * ball.vx, 4));
-    ball.y = ai.y + PADDLE_H + BALL_R;
-    rally++; beep(520, .05); updateHud();
-  }
-  // out the back = point
-  if (ball.y < -20) pointTo('player');
-  if (ball.y > H + 20) pointTo('ai');
 }
 
-function drawCourt() {
-  ctx.fillStyle = '#2f8f4e'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#3aa655'; ctx.fillRect(36, 26, W - 72, H - 52);
-  ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 3;
-  ctx.strokeRect(36, 26, W - 72, H - 52);
-  ctx.beginPath(); ctx.moveTo(36, NET_Y); ctx.lineTo(W - 36, NET_Y); ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(W / 2, 26); ctx.lineTo(W / 2, NET_Y - 14); ctx.moveTo(W / 2, NET_Y + 14); ctx.lineTo(W / 2, H - 26); ctx.stroke();
-  // net
-  ctx.fillStyle = '#123524'; ctx.fillRect(36, NET_Y - 5, W - 72, 10);
-  ctx.fillStyle = 'rgba(255,255,255,.35)';
-  for (let x = 44; x < W - 44; x += 18) ctx.fillRect(x, NET_Y - 5, 8, 10);
-}
-function drawPaddle(p, color, label) {
-  ctx.fillStyle = 'rgba(0,0,0,.25)';
-  ctx.fillRect(p.x + 3, p.y + 4, PADDLE_W, PADDLE_H);
-  ctx.fillStyle = color;
-  ctx.beginPath(); ctx.roundRect(p.x, p.y, PADDLE_W, PADDLE_H, 7); ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,.85)';
-  ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
-  ctx.fillText(label, p.x + PADDLE_W / 2, p.y + PADDLE_H / 2 + 4);
-}
-function draw() {
-  drawCourt();
-  drawPaddle(ai, '#f4f6f8', 'AI');
-  drawPaddle(player, '#c8f169', 'YOU');
-  // ball shadow + ball
-  ctx.fillStyle = 'rgba(0,0,0,.25)';
-  ctx.beginPath(); ctx.ellipse(ball.x + 3, ball.y + 5, BALL_R, BALL_R * 0.6, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#d7ff3e';
-  ctx.beginPath(); ctx.arc(ball.x, ball.y, BALL_R, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(ball.x - 3, ball.y, 5, -1.2, 1.2); ctx.stroke();
-  if (flash > 0) { flash--; ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(0, 0, W, H); }
-  // centre message
-  ctx.textAlign = 'center';
-  if (state === 'ready' || state === 'point') {
-    ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(0, NET_Y - 42, W, 84);
-    ctx.fillStyle = '#fff'; ctx.font = 'bold 30px sans-serif';
-    ctx.fillText(state === 'over' ? '' : msg, W / 2, NET_Y + 2);
-    ctx.font = '15px sans-serif'; ctx.fillStyle = '#c8f169';
-    if (state === 'ready') ctx.fillText('空格发球 · 鼠标或方向键移动', W / 2, NET_Y + 28);
+function checkSetWin(w) {
+  const tg = gs.targetGames;
+  if (gs.pGames[w] >= tg && gs.pGames[w] - gs.pGames[1 - w] >= 2) {
+    finishMatch(w);
+    return true;
   }
-  if (state === 'over') {
-    ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, NET_Y - 52, W, 104);
-    ctx.fillStyle = '#c8f169'; ctx.font = 'bold 32px sans-serif';
-    ctx.fillText(winner, W / 2, NET_Y - 4);
-    ctx.fillStyle = '#fff'; ctx.font = '16px sans-serif';
-    ctx.fillText('局数 ' + pGames + ' - ' + aGames + ' · 按 R 或点下面按钮再打一场', W / 2, NET_Y + 26);
+  if (gs.pGames[0] === tg && gs.pGames[1] === tg) {
+    gs.tiebreak = true;
+    gs.tbPoints = [0, 0];
+    gs.pointsPlayed = 0;
+    showCallout("TIEBREAK!", "抢七决胜局", "#facc15", 1.8);
+    return false;
   }
-  // scoreboard top corners
-  ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.font = 'bold 15px sans-serif';
-  ctx.fillText('AI  ' + scoreText().split(' : ')[1], 52, 52);
-  ctx.textAlign = 'right';
-  ctx.fillText('YOU  ' + scoreText().split(' : ')[0], W - 52, H - 44);
+  return false;
 }
-function loop() { step(); draw(); requestAnimationFrame(loop); }
 
-// input
-const keys = {};
-window.addEventListener('keydown', e => {
-  keys[e.key.toLowerCase()] = true;
-  if (e.key === ' ') { e.preventDefault(); if (state === 'ready' || state === 'over') serve(); }
-  if (e.key.toLowerCase() === 'p' && state === 'play') { state = 'point'; msg = '已暂停 · 按空格继续'; state = 'ready'; }
-  if (e.key.toLowerCase() === 'r') serve();
-});
-window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
-cv.addEventListener('mousemove', e => {
-  const r = cv.getBoundingClientRect();
-  const mx = (e.clientX - r.left) * (W / r.width);
-  player.x = clamp(mx - PADDLE_W / 2, 8, W - PADDLE_W - 8);
-});
-cv.addEventListener('touchmove', e => {
-  e.preventDefault();
-  const r = cv.getBoundingClientRect();
-  const mx = (e.touches[0].clientX - r.left) * (W / r.width);
-  player.x = clamp(mx - PADDLE_W / 2, 8, W - PADDLE_W - 8);
-}, { passive: false });
-setInterval(() => {
-  if (state !== 'play') return;
-  if (keys['arrowleft'] || keys['a']) player.x = clamp(player.x - 9, 8, W - PADDLE_W - 8);
-  if (keys['arrowright'] || keys['d']) player.x = clamp(player.x + 9, 8, W - PADDLE_W - 8);
-}, 16);
-document.getElementById('startBtn').addEventListener('click', serve);
+function finishMatch(winner) {
+  gs.state = STATE.MATCH_OVER;
+  gs.matchMsg = winner === 0 ? "🏆 冠军属于你! YOU WIN!" : "遗憾落败 · CPU WINS";
+  gs.crowdCheer = 2.5;
+}
 
-resetPositions();
-updateHud();
-loop();
+// ============================================================
+// SHOT KINEMATICS & RACKET PARAMETER EFFECTS
+// ============================================================
+function launchShot(who, racket, tx, ty, shotType, quality = 1.0, isServe = false, servePowerNorm = 0.7) {
+  const court = currentCourt();
+  const pNorm = racket.power / 100;     // ~0.64 - 0.95
+  const sNorm = racket.spin / 100;      // ~0.62 - 0.97
+  const cNorm = racket.control / 100;   // ~0.64 - 0.96
+
+  let vHoriz, spinVal = 0, extraG = 0;
+  if (isServe) {
+    vHoriz = (21 + pNorm * 8) * (0.74 + servePowerNorm * 0.38);
+    if (shotType === "topspin") { spinVal = sNorm * 1.1; extraG = spinVal * 3.4; vHoriz *= 0.9; }
+    else if (shotType === "slice") { spinVal = -sNorm * 0.9; extraG = spinVal * 1.3; vHoriz *= 0.92; }
+  } else {
+    if (shotType === "topspin") {
+      vHoriz = (16.0 + pNorm * 6.2) * (0.85 + quality * 0.22);
+      spinVal = sNorm * 1.35;
+      extraG = spinVal * 3.4;
+    } else if (shotType === "slice") {
+      vHoriz = (16.2 + pNorm * 4.4) * (0.85 + quality * 0.2);
+      spinVal = -sNorm * 1.05;
+      extraG = spinVal * 1.3;
+    } else if (shotType === "lob") {
+      vHoriz = 10.4 + pNorm * 1.6;
+      spinVal = sNorm * 0.5;
+      extraG = 0.8;
+    } else {
+      // flat
+      vHoriz = (18.2 + pNorm * 7.2) * (0.86 + quality * 0.24);
+      spinVal = sNorm * 0.2;
+      extraG = 0;
+    }
+  }
+
+  // Control & Sweet-Spot scatter
+  const scatterScale = (1.15 - cNorm * 0.82) * (1.25 - quality * 0.65);
+  const errX = (Math.random() - 0.5) * 1.45 * scatterScale;
+  const errY = (Math.random() - 0.5) * 1.9 * scatterScale;
+  const aimX = tx + errX;
+  const aimY = ty + errY;
+
+  const dx = aimX - ball.x;
+  const dy = aimY - ball.y;
+  const dist = Math.max(1.0, Math.hypot(dx, dy));
+  const flightT = dist / vHoriz;
+  const effG = Math.max(6.0, GRAVITY + extraG);
+
+  ball.vx = (dx / dist) * vHoriz;
+  ball.vy = (dy / dist) * vHoriz;
+  // Solve z(flightT) = 0 cleanly
+  ball.vz = (0.5 * effG * flightT * flightT - ball.z) / flightT;
+
+  ball.spin = spinVal;
+  ball.shotType = shotType;
+  ball.active = true;
+  ball.inPlay = true;
+  ball.isServe = isServe;
+  ball.lastHitBy = who;
+  ball.bounces = 0;
+  ball.crossedNet = false;
+
+  // Record speed in km/h for HUD
+  const kmh = Math.round(vHoriz * 5.2 + (isServe ? 22 : 0));
+  gs.lastShotSpeed = kmh;
+  gs.lastShotType = isServe ? "发球" : shotType === "topspin" ? "上旋" : shotType === "slice" ? "切削" : shotType === "lob" ? "高吊" : "平击";
+  if (kmh > 175) gs.shake = 5;
+}
+
+function tryPlayerHit(shotType) {
+  if (!ball.active || ball.lastHitBy === 0) return false;
+  // Can hit once ball has crossed to player side (or near net volley)
+  if (ball.y > 1.8) return false;
+
+  const r = currentRacket();
+  // Racket sweet spot size expands reach & quality window
+  const reach = 1.65 + (r.sweet / 100) * 0.95;
+  const dist = Math.hypot(ball.x - player.x, ball.y - player.y);
+  if (dist > reach || ball.z > 2.8) return false;
+
+  const quality = Math.max(0.25, 1 - dist / (reach * 1.15));
+  const isSweet = dist < reach * 0.55 && ball.z >= 0.35 && ball.z <= 1.6;
+
+  // Aim direction from arrow/WASD keys
+  let aimX = -ball.x * 0.25;
+  if (keys["ArrowLeft"] || keys["KeyA"]) aimX = -3.35;
+  else if (keys["ArrowRight"] || keys["KeyD"]) aimX = 3.35;
+  else aimX = Math.max(-2.8, Math.min(2.8, aimX + (player.x > 0 ? -1.4 : 1.4)));
+
+  let aimY = 9.5;
+  if (keys["ArrowUp"] || keys["KeyW"]) aimY = 10.8; // Deep baseline attack
+  else if (keys["ArrowDown"] || keys["KeyS"]) aimY = 7.6; // Short angle
+  if (shotType === "lob") aimY = 10.2;
+  else if (shotType === "slice") aimY = Math.min(aimY, 8.8);
+
+  player.swing = 1.0;
+  player.swingType = shotType;
+  player.facing = ball.x >= player.x ? 1 : -1;
+  player.expr = "focus";
+  player.exprTimer = 0.45;
+
+  launchShot(0, r, aimX, aimY, shotType, quality, false);
+  sfxHit(isSweet, shotType);
+
+  const sp = c2s(ball.x, ball.y, ball.z);
+  const fxCol = shotType === "topspin" ? "#fbbf24" : shotType === "slice" ? "#38bdf8" : shotType === "lob" ? "#a78bfa" : "#ffffff";
+  addParticle(sp.x, sp.y, fxCol, isSweet ? 16 : 8, isSweet ? 180 : 110, 0.42, isSweet ? 5 : 3.5);
+  if (isSweet) {
+    gs.shake = Math.max(gs.shake, 4);
+    addFloatingText(sp.x, sp.y - 26, "SWEET SPOT!", "#fde047", 18, 0.75);
+  }
+  gs.rallyCount++;
+  return true;
+}
+
+function performCpuHit() {
+  const r = BRANDS[cpu.brandIdx].rackets[cpu.racketIdx];
+  const diff = currentDiff();
+  const dist = Math.hypot(ball.x - cpu.x, ball.y - cpu.y);
+  const reach = 2.1;
+  if (dist > reach || ball.z > 2.8) return false;
+
+  const quality = Math.max(0.4, (1 - dist / (reach * 1.2)) * diff.pwrScale);
+  // Choose smart target away from player
+  const openSide = player.x > 0 ? -1 : 1;
+  const aimX = openSide * (1.8 + Math.random() * 1.75);
+  const aimY = -(7.8 + Math.random() * 3.1);
+
+  const roll = Math.random();
+  const shotType = ball.y < 5.5 && roll < 0.2 ? "slice" : roll < 0.62 ? "topspin" : "flat";
+
+  // Scale CPU error by difficulty
+  const savedCtrl = r.control;
+  const tempR = { ...r, control: Math.max(40, Math.min(96, 100 - diff.err * 55)), power: r.power * diff.pwrScale };
+
+  cpu.swing = 1.0;
+  cpu.swingType = shotType;
+  cpu.facing = ball.x >= cpu.x ? 1 : -1;
+  cpu.expr = "focus";
+  cpu.exprTimer = 0.45;
+
+  launchShot(1, tempR, aimX, aimY, shotType, quality, false);
+  sfxHit(true, shotType);
+
+  const sp = c2s(ball.x, ball.y, ball.z);
+  addParticle(sp.x, sp.y, "#fb7185", 10, 120, 0.38, 4);
+  gs.rallyCount++;
+  return true;
+}
+
+// ============================================================
+// BALL PHYSICS STEP
+// ============================================================
+function updateBall(dt) {
+  if (!ball.active) return;
+  const court = currentCourt();
+
+  ball.trail.push({ x: ball.x, y: ball.y, z: ball.z, type: ball.shotType });
+  if (ball.trail.length > 16) ball.trail.shift();
+
+  const prevY = ball.y;
+  const extraG = ball.shotType === "lob" ? 0.8 : (ball.spin > 0 ? ball.spin * 3.4 : ball.spin * 1.3);
+  const effG = Math.max(6.0, GRAVITY + extraG);
+
+  ball.vz -= effG * dt;
+  ball.x += ball.vx * dt;
+  ball.y += ball.vy * dt;
+  ball.z += ball.vz * dt;
+  ball.rot += (ball.vy * 0.6 + ball.spin * 8) * dt;
+
+  // Net collision check (y crosses 0)
+  if ((prevY < 0 && ball.y >= 0) || (prevY > 0 && ball.y <= 0)) {
+    const tNet = Math.abs(prevY) / Math.max(0.001, Math.abs(ball.y - prevY));
+    const netX = ball.x - ball.vx * dt * (1 - tNet);
+    const netZ = ball.z - ball.vz * dt * (1 - tNet);
+    const netH = 0.914 + 0.156 * Math.min(1, Math.abs(netX) / 5.5);
+
+    if (Math.abs(netX) <= 5.6 && netZ < netH) {
+      gs.netRipple = 1.0;
+      sfxNet();
+      const nsp = c2s(netX, 0, Math.max(0.2, netZ));
+      addParticle(nsp.x, nsp.y, "#fff", 8, 80, 0.35, 3);
+      if (netZ > netH - 0.12 && Math.random() < 0.45) {
+        // Net cord clip that dribbles over!
+        ball.vy *= 0.48;
+        ball.vx *= 0.55;
+        ball.vz = 2.6;
+        ball.z = netH + 0.04;
+        ball.crossedNet = true;
+        addFloatingText(nsp.x, nsp.y - 18, "NET CORD!", "#fde047", 15, 0.7);
+      } else {
+        // Hit into the net!
+        ball.vy = -ball.vy * 0.22;
+        ball.vx *= 0.4;
+        ball.vz = 1.2;
+        if (ball.isServe) {
+          handleFault("NET FAULT!");
+        } else {
+          showCallout("NET!", "下网失分", "#f87171", 1.2);
+          pointScored(1 - ball.lastHitBy, "下网");
+        }
+        return;
+      }
+    } else {
+      ball.crossedNet = true;
+    }
+  }
+
+  // Ground bounce
+  if (ball.z <= 0 && ball.vz < 0) {
+    ball.z = 0;
+    ball.bounces++;
+    sfxBounce(court.id);
+
+    const sp = c2s(ball.x, ball.y, 0);
+    addParticle(sp.x, sp.y, court.dustCol, 9, 95, 0.4, 3.5, 160);
+    addCourtMark(ball.x, ball.y, court.id === "clay" ? "rgba(124,45,18,0.45)" : "rgba(255,255,255,0.28)");
+
+    // Surface + Spin bounce response
+    let rest = court.restitution;
+    let fric = court.friction;
+    if (ball.spin > 0) {
+      rest = Math.min(0.88, rest + ball.spin * 0.06);
+      ball.vy *= (fric + 0.07);
+    } else if (ball.spin < 0) {
+      rest = Math.max(0.45, rest + ball.spin * 0.14);
+      ball.vy *= (fric + 0.04);
+    } else {
+      ball.vy *= fric;
+    }
+    ball.vx *= fric;
+    ball.vz = Math.max(1.8, -ball.vz * rest);
+
+    if (ball.bounces === 1) {
+      // Did it bounce on the hitter's own side?
+      if ((ball.lastHitBy === 0 && ball.y < 0) || (ball.lastHitBy === 1 && ball.y > 0)) {
+        if (ball.isServe) handleFault("FAULT!");
+        else {
+          showCallout("FAULT!", "未过网", "#f87171", 1.2);
+          pointScored(1 - ball.lastHitBy, "未过网");
+        }
+        return;
+      }
+
+      // Check in-bounds on first bounce!
+      if (ball.isServe) {
+        // Must land in diagonal service box:
+        // Player serve (lastHitBy=0): y in [0, 6.45], x in [0..4.15] (side=-1 -> left box? Wait: player at +x serves to CPU's right = -x!)
+        const targetSign = ball.lastHitBy === 0 ? -ball.serveSide : ball.serveSide;
+        const inDepth = ball.lastHitBy === 0 ? (ball.y >= 0 && ball.y <= 6.55) : (ball.y <= 0 && ball.y >= -6.55);
+        const inSide = (targetSign > 0 ? (ball.x >= -0.22 && ball.x <= 4.25) : (ball.x <= 0.22 && ball.x >= -4.25));
+        if (!inDepth || !inSide) {
+          addFloatingText(sp.x, sp.y - 20, "FAULT!", "#f87171", 20, 0.9);
+          handleFault("OUT · FAULT!");
+          return;
+        }
+        ball.isServe = false; // Valid serve! Now live rally
+      } else {
+        // Singles court bounds: |x| <= 4.18, |y| <= 11.95
+        const inX = Math.abs(ball.x) <= 4.22;
+        const inY = Math.abs(ball.y) <= 12.0;
+        if (!inX || !inY) {
+          addFloatingText(sp.x, sp.y - 22, "OUT!", "#f87171", 22, 1.0);
+          showCallout("OUT!", "出界失分", "#f87171", 1.3);
+          pointScored(1 - ball.lastHitBy, "出界");
+          return;
+        }
+      }
+    } else if (ball.bounces >= 2) {
+      // Double bounce -> hitter wins!
+      const isAce = ball.isServe || (gs.rallyCount === 0);
+      if (isAce) {
+        gs.aces[ball.lastHitBy]++;
+        addFloatingText(sp.x, sp.y - 24, "ACE!", "#facc15", 26, 1.1);
+        pointScored(ball.lastHitBy, "ACE!");
+      } else {
+        pointScored(ball.lastHitBy, "制胜分 WINNER!");
+      }
+      return;
+    }
+  }
+
+  // Far out of bounds before bouncing
+  if (Math.abs(ball.y) > 16.5 || Math.abs(ball.x) > 8.5) {
+    if (ball.bounces === 0) {
+      if (ball.isServe) handleFault("LONG FAULT!");
+      else {
+        showCallout("OUT!", "出界失分", "#f87171", 1.2);
+        pointScored(1 - ball.lastHitBy, "出界");
+      }
+    } else {
+      pointScored(ball.lastHitBy, "制胜分 WINNER!");
+    }
+  }
+}
+
+// ============================================================
+// MAIN UPDATE LOOP
+// ============================================================
+function update(dt) {
+  gs.t += dt;
+  updateFX(dt);
+
+  if (gs.state === STATE.TITLE) {
+    if (kp("Enter") || kp("Space")) {
+      initAudio(); sfxMenu(true);
+      gs.state = STATE.EQUIP;
+    }
+    return;
+  }
+
+  if (gs.state === STATE.EQUIP) {
+    if (kp("Tab")) { gs.equipTab = 1 - gs.equipTab; sfxMenu(); }
+    if (gs.equipTab === 0) {
+      if (kp("ArrowLeft") || kp("KeyA")) { gs.brandIdx = (gs.brandIdx - 1 + BRANDS.length) % BRANDS.length; gs.racketIdx = 0; sfxMenu(); }
+      if (kp("ArrowRight") || kp("KeyD")) { gs.brandIdx = (gs.brandIdx + 1) % BRANDS.length; gs.racketIdx = 0; sfxMenu(); }
+      const rl = BRANDS[gs.brandIdx].rackets.length;
+      if (kp("ArrowUp") || kp("KeyW")) { gs.racketIdx = (gs.racketIdx - 1 + rl) % rl; sfxMenu(); }
+      if (kp("ArrowDown") || kp("KeyS")) { gs.racketIdx = (gs.racketIdx + 1) % rl; sfxMenu(); }
+    } else {
+      if (kp("ArrowLeft") || kp("KeyA")) { gs.charIdx = (gs.charIdx - 1 + CHARACTERS.length) % CHARACTERS.length; sfxMenu(); }
+      if (kp("ArrowRight") || kp("KeyD")) { gs.charIdx = (gs.charIdx + 1) % CHARACTERS.length; sfxMenu(); }
+      if (kp("ArrowUp") || kp("KeyW")) { gs.diffIdx = (gs.diffIdx - 1 + DIFFS.length) % DIFFS.length; sfxMenu(); }
+      if (kp("ArrowDown") || kp("KeyS")) { gs.diffIdx = (gs.diffIdx + 1) % DIFFS.length; sfxMenu(); }
+    }
+    if (kp("Enter")) {
+      initAudio(); sfxMenu(true);
+      startMatch();
+    }
+    if (kp("Escape")) { gs.state = STATE.TITLE; sfxMenu(); }
+    return;
+  }
+
+  if (kp("Escape") && (gs.state === STATE.PLAY || gs.state === STATE.SERVING)) {
+    gs.state = STATE.PAUSED; sfxMenu(); return;
+  }
+  if (gs.state === STATE.PAUSED) {
+    if (kp("Escape") || kp("Enter")) { gs.state = ball.active ? STATE.PLAY : STATE.SERVING; sfxMenu(); }
+    return;
+  }
+
+  // Decay character swing & expressions
+  if (player.swing > 0) player.swing = Math.max(0, player.swing - dt * 4.2);
+  if (cpu.swing > 0) cpu.swing = Math.max(0, cpu.swing - dt * 4.2);
+  if (player.exprTimer > 0) { player.exprTimer -= dt; if (player.exprTimer <= 0) player.expr = "normal"; }
+  if (cpu.exprTimer > 0) { cpu.exprTimer -= dt; if (cpu.exprTimer <= 0) cpu.expr = "normal"; }
+
+  // Umpire tracks ball X
+  const targetLook = Math.max(-1, Math.min(1, ball.x / 5));
+  gs.umpireLook += (targetLook - gs.umpireLook) * Math.min(1, dt * 6);
+
+  if (gs.state === STATE.SERVING) {
+    const side = ball.serveSide;
+    if (gs.serving === 0) {
+      // Oscillate power meter smoothly
+      gs.servePow += gs.serveDir * dt * 1.45;
+      if (gs.servePow >= 1) { gs.servePow = 1; gs.serveDir = -1; }
+      if (gs.servePow <= 0) { gs.servePow = 0; gs.serveDir = 1; }
+
+      // Allow slight horizontal serve positioning
+      if (keys["ArrowLeft"] || keys["KeyA"]) player.x -= 3.2 * dt;
+      if (keys["ArrowRight"] || keys["KeyD"]) player.x += 3.2 * dt;
+      if (side > 0) player.x = Math.max(0.4, Math.min(3.9, player.x));
+      else player.x = Math.max(-3.9, Math.min(-0.4, player.x));
+
+      ball.x = player.x + 0.35;
+      ball.y = player.y + 0.25;
+      ball.z = 1.05 + Math.abs(Math.sin(gs.t * 4)) * 0.22;
+
+      const sFlat = kp("KeyZ") || kp("KeyJ") || kp("Space");
+      const sSpin = kp("KeyX") || kp("KeyK");
+      const sSlice = kp("KeyC") || kp("KeyL");
+      if (sFlat || sSpin || sSlice) {
+        const sType = sSpin ? "topspin" : sSlice ? "slice" : "flat";
+        ball.z = 2.35; // High toss impact!
+        player.swing = 1.0;
+        player.swingType = sType;
+        player.expr = "focus";
+        player.exprTimer = 0.5;
+        // Aim diagonally to opponent's service box (-side)
+        const aimX = -side * (1.35 + Math.random() * 1.7);
+        const aimY = 4.2 + gs.servePow * 1.85;
+        launchShot(0, currentRacket(), aimX, aimY, sType, 0.75 + gs.servePow * 0.25, true, gs.servePow);
+        sfxHit(true, sType);
+        const sp = c2s(ball.x, ball.y, ball.z);
+        addParticle(sp.x, sp.y, "#fde047", 14, 170, 0.45, 4.5);
+        gs.state = STATE.PLAY;
+      }
+    } else {
+      // CPU Serve
+      gs.serveToss += dt;
+      ball.x = cpu.x - 0.35;
+      ball.y = cpu.y - 0.25;
+      ball.z = 1.05 + (gs.serveToss > 0.7 ? Math.sin((gs.serveToss - 0.7) * 5) * 1.2 : Math.abs(Math.sin(gs.t * 4)) * 0.18);
+      if (gs.serveToss > 1.15) {
+        const diff = currentDiff();
+        const r = BRANDS[cpu.brandIdx].rackets[cpu.racketIdx];
+        const tempR = { ...r, control: Math.max(55, 96 - diff.err * 35), power: r.power * diff.pwrScale };
+        ball.z = 2.3;
+        cpu.swing = 1.0;
+        cpu.swingType = "flat";
+        const aimX = side * (1.3 + Math.random() * 1.6);
+        const aimY = -(4.1 + Math.random() * 1.7);
+        launchShot(1, tempR, aimX, aimY, Math.random() < 0.4 ? "topspin" : "flat", 0.85, true, 0.65 + Math.random() * 0.25);
+        sfxHit(true, "flat");
+        gs.state = STATE.PLAY;
+      }
+    }
+    return;
+  }
+
+  if (gs.state === STATE.PLAY) {
+    // Player movement scaled by racket speed/maneuverability
+    const r = currentRacket();
+    const moveSpd = 5.4 + (r.speed / 100) * 2.5;
+    let mx = 0, my = 0;
+    if (keys["ArrowLeft"] || keys["KeyA"]) mx -= 1;
+    if (keys["ArrowRight"] || keys["KeyD"]) mx += 1;
+    if (keys["ArrowUp"] || keys["KeyW"]) my += 1;
+    if (keys["ArrowDown"] || keys["KeyS"]) my -= 1;
+
+    if (mx !== 0 || my !== 0) {
+      const len = Math.hypot(mx, my);
+      player.vx = (mx / len) * moveSpd;
+      player.vy = (my / len) * moveSpd;
+      player.x += player.vx * dt;
+      player.y += player.vy * dt;
+      player.runCycle += dt * 15;
+      player.dustTimer -= dt;
+      if (player.dustTimer <= 0) {
+        player.dustTimer = 0.12;
+        const psp = c2s(player.x, player.y, 0);
+        addParticle(psp.x, psp.y, currentCourt().dustCol, 2, 40, 0.28, 3, 60);
+      }
+    } else {
+      player.vx = 0; player.vy = 0;
+      player.runCycle = 0;
+    }
+    player.x = Math.max(-5.6, Math.min(5.6, player.x));
+    player.y = Math.max(-13.8, Math.min(-2.2, player.y));
+
+    // Player shot triggers
+    if (kp("KeyZ") || kp("KeyJ") || kp("Space")) tryPlayerHit("flat");
+    else if (kp("KeyX") || kp("KeyK")) tryPlayerHit("topspin");
+    else if (kp("KeyC") || kp("KeyL")) tryPlayerHit("slice");
+    else if (kp("KeyV") || kp("KeyI")) tryPlayerHit("lob");
+
+    // CPU AI movement
+    const diff = currentDiff();
+    if (ball.active && ball.lastHitBy === 0 && ball.vy > 0) {
+      // Predict landing/intercept x
+      const tInt = Math.max(0, (11.2 - ball.y) / Math.max(0.5, ball.vy));
+      cpu.targetX = Math.max(-4.5, Math.min(4.5, ball.x + ball.vx * Math.min(tInt, 1.4)));
+      cpu.targetY = ball.y > 4 ? Math.max(6.5, Math.min(12.2, ball.y + 1.8)) : 11.7;
+    } else {
+      cpu.targetX = 0;
+      cpu.targetY = 11.8;
+    }
+    const cdx = cpu.targetX - cpu.x;
+    const cdy = cpu.targetY - cpu.y;
+    const cdist = Math.hypot(cdx, cdy);
+    if (cdist > 0.12) {
+      const step = Math.min(cdist, diff.speed * dt);
+      cpu.x += (cdx / cdist) * step;
+      cpu.y += (cdy / cdist) * step;
+      cpu.runCycle += dt * 13;
+    } else {
+      cpu.runCycle = 0;
+    }
+
+    // CPU hit check
+    if (ball.active && ball.lastHitBy !== 1 && ball.y > 3.5 && ball.vy > 0) {
+      const distToBall = Math.hypot(ball.x - cpu.x, ball.y - cpu.y);
+      if (distToBall < 1.85 && ball.z < 2.2) {
+        performCpuHit();
+      }
+    }
+
+    updateBall(dt);
+    return;
+  }
+
+  if (gs.state === STATE.POINT_END) {
+    gs.pointTimer -= dt;
+    if (gs.pointTimer <= 0 || (gs.lastWinner >= 0 && (kp("Enter") || kp("Space")))) {
+      if (gs.lastWinner === -2) startServe(false); // 2nd serve after fault
+      else startServe(true);
+    }
+    return;
+  }
+
+  if (gs.state === STATE.MATCH_OVER) {
+    if (Math.random() < 0.35) {
+      addParticle(Math.random() * W, -10, `hsl(${Math.random() * 360}, 90%, 60%)`, 2, 70, 2.2, 5, 110);
+    }
+    if (kp("Enter") || kp("Space")) {
+      gs.state = STATE.EQUIP; sfxMenu();
+    }
+  }
+}
+
+// ============================================================
+// RENDERING HELPERS
+// ============================================================
+function rrect(x, y, w, h, r) {
+  cx.beginPath();
+  cx.roundRect(x, y, w, h, r);
+}
+
+function drawRacketIcon(x, y, scale, angle, racket, glow = false) {
+  cx.save();
+  cx.translate(x, y);
+  cx.rotate(angle);
+  cx.scale(scale, scale);
+
+  if (glow) {
+    cx.shadowColor = racket.frameAccent;
+    cx.shadowBlur = 18;
+  }
+
+  // Handle & grip
+  cx.fillStyle = racket.gripColor;
+  rrect(-3.5, 22, 7, 32, 2);
+  cx.fill();
+  // Grip wrap stripes
+  cx.strokeStyle = "rgba(255,255,255,0.22)";
+  cx.lineWidth = 1.2;
+  for (let gy = 26; gy <= 50; gy += 6) {
+    cx.beginPath(); cx.moveTo(-3.5, gy); cx.lineTo(3.5, gy + 3); cx.stroke();
+  }
+  // Butt cap
+  cx.fillStyle = racket.frameAccent;
+  rrect(-4.5, 52, 9, 4, 1.5);
+  cx.fill();
+
+  // Throat V-bridge
+  cx.strokeStyle = racket.frameColor;
+  cx.lineWidth = 4;
+  cx.lineCap = "round";
+  cx.beginPath();
+  cx.moveTo(-2, 24); cx.lineTo(-10, 8);
+  cx.moveTo(2, 24); cx.lineTo(10, 8);
+  cx.stroke();
+
+  // Strings
+  cx.save();
+  cx.beginPath();
+  cx.ellipse(0, -14, 18, 25, 0, 0, Math.PI * 2);
+  cx.clip();
+  cx.fillStyle = "rgba(255,255,255,0.06)";
+  cx.fillRect(-20, -40, 40, 55);
+  cx.strokeStyle = "rgba(241,245,249,0.52)";
+  cx.lineWidth = 0.8;
+  for (let sx = -14; sx <= 14; sx += 3.5) {
+    cx.beginPath(); cx.moveTo(sx, -40); cx.lineTo(sx, 12); cx.stroke();
+  }
+  for (let sy = -36; sy <= 8; sy += 3.8) {
+    cx.beginPath(); cx.moveTo(-20, sy); cx.lineTo(20, sy); cx.stroke();
+  }
+  cx.restore();
+
+  // Frame hoop (ISOMETRIC slightly squared for Yonex!)
+  cx.shadowBlur = 0;
+  const isIso = racket.series === "EZONE" || racket.series === "VCORE";
+  cx.strokeStyle = racket.frameColor;
+  cx.lineWidth = 4.5;
+  cx.beginPath();
+  if (isIso) {
+    cx.roundRect(-18, -39, 36, 50, [14, 14, 18, 18]);
+  } else {
+    cx.ellipse(0, -14, 18, 25, 0, 0, Math.PI * 2);
+  }
+  cx.stroke();
+
+  // Accent highlights at 3 & 9 o'clock
+  cx.strokeStyle = racket.frameAccent;
+  cx.lineWidth = 3;
+  cx.beginPath();
+  cx.arc(0, -14, 18.5, -0.35, 0.35);
+  cx.stroke();
+  cx.beginPath();
+  cx.arc(0, -14, 18.5, Math.PI - 0.35, Math.PI + 0.35);
+  cx.stroke();
+
+  cx.restore();
+}
+
+// ============================================================
+// RENDERING: LAYERED STADIUM SCENE
+// ============================================================
+function drawStadiumBackdrop(court) {
+  // Layer 1: Sky gradient
+  const sky = cx.createLinearGradient(0, 0, 0, H * 0.28);
+  sky.addColorStop(0, court.skyTop);
+  sky.addColorStop(0.55, court.skyMid);
+  sky.addColorStop(1, court.skyBot);
+  cx.fillStyle = sky;
+  cx.fillRect(0, 0, W, H * 0.28);
+
+  if (court.night) {
+    // Twinkling stars
+    stars.forEach(s => {
+      const a = 0.4 + 0.55 * Math.sin(gs.t * 2.5 + s.phase);
+      cx.fillStyle = `rgba(255,255,255,${a})`;
+      cx.beginPath(); cx.arc(s.x, s.y, s.r, 0, Math.PI * 2); cx.fill();
+    });
+    // Stadium Floodlight Towers + Beams
+    [170, W - 170].forEach(lx => {
+      cx.fillStyle = "#1e293b";
+      cx.fillRect(lx - 6, 12, 12, 110);
+      cx.fillStyle = "#334155";
+      rrect(lx - 26, 8, 52, 22, 4); cx.fill();
+      // Light bulbs
+      for (let bx = -18; bx <= 18; bx += 9) {
+        cx.fillStyle = "#fef9c3";
+        cx.beginPath(); cx.arc(lx + bx, 19, 3.5, 0, Math.PI * 2); cx.fill();
+      }
+      // Volumetric beam
+      const bg = cx.createLinearGradient(lx, 25, W / 2, H * 0.55);
+      bg.addColorStop(0, "rgba(254,249,195,0.22)");
+      bg.addColorStop(1, "rgba(254,249,195,0)");
+      cx.fillStyle = bg;
+      cx.beginPath();
+      cx.moveTo(lx - 20, 26); cx.lineTo(lx + 20, 26);
+      cx.lineTo(lx > W / 2 ? W * 0.2 : W * 0.9, H * 0.55);
+      cx.lineTo(lx > W / 2 ? W * 0.85 : W * 0.08, H * 0.55);
+      cx.closePath(); cx.fill();
+    });
+  } else {
+    // Sun & Soft Halo
+    const sunX = court.id === "clay" ? W * 0.22 : W * 0.82;
+    const sunY = court.id === "clay" ? 86 : 58;
+    const sg = cx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 95);
+    sg.addColorStop(0, "rgba(255,250,210,0.95)");
+    sg.addColorStop(0.3, "rgba(255,230,140,0.42)");
+    sg.addColorStop(1, "rgba(255,230,140,0)");
+    cx.fillStyle = sg;
+    cx.beginPath(); cx.arc(sunX, sunY, 95, 0, Math.PI * 2); cx.fill();
+
+    // Multi-puff drifting clouds
+    clouds.forEach(c => {
+      c.x += c.spd * gs.dt;
+      if (c.x > W + 140) c.x = -140;
+      cx.fillStyle = `rgba(255,255,255,${c.op})`;
+      cx.beginPath();
+      cx.arc(c.x, c.y, c.w * 0.24, 0, Math.PI * 2);
+      cx.arc(c.x + c.w * 0.22, c.y - 8, c.w * 0.28, 0, Math.PI * 2);
+      cx.arc(c.x + c.w * 0.48, c.y - 2, c.w * 0.22, 0, Math.PI * 2);
+      cx.fill();
+    });
+  }
+
+  // Layer 2: Distant Stadium Roof / Mountains Silhouette
+  cx.fillStyle = court.night ? "#0f172a" : "rgba(30, 58, 95, 0.25)";
+  cx.beginPath();
+  cx.moveTo(0, H * 0.2);
+  for (let x = 0; x <= W; x += 60) {
+    cx.lineTo(x, H * 0.14 + Math.sin(x * 0.008) * 16 + Math.cos(x * 0.02) * 8);
+  }
+  cx.lineTo(W, H * 0.24); cx.lineTo(0, H * 0.24); cx.closePath(); cx.fill();
+
+  // Layer 3: Upper & Lower Stadium Stands
+  const standGrad = cx.createLinearGradient(0, H * 0.12, 0, H * 0.25);
+  standGrad.addColorStop(0, court.night ? "#1e293b" : "#334155");
+  standGrad.addColorStop(1, court.night ? "#0f172a" : "#1e293b");
+  cx.fillStyle = standGrad;
+  cx.fillRect(0, H * 0.125, W, H * 0.125);
+
+  // Bleacher steps
+  cx.strokeStyle = "rgba(255,255,255,0.06)";
+  cx.lineWidth = 1;
+  for (let r = 0; r < 5; r++) {
+    const ry = H * (0.135 + r * 0.022);
+    cx.beginPath(); cx.moveTo(0, ry); cx.lineTo(W, ry); cx.stroke();
+  }
+
+  // Layer 4: Animated Cute Spectators
+  const cheerAmp = gs.crowdCheer > 0 ? 5.5 : 1.5;
+  const cheerSpd = gs.crowdCheer > 0 ? 11 : 2.6;
+  crowd.forEach(p => {
+    const by = H * (0.138 + p.row * 0.021) + Math.sin(gs.t * cheerSpd + p.phase) * cheerAmp;
+    // Cute mini head + torso
+    cx.fillStyle = p.c;
+    cx.beginPath(); cx.roundRect(p.x - 4, by, 8, 8, 2); cx.fill();
+    cx.fillStyle = "#fde68a";
+    cx.beginPath(); cx.arc(p.x, by - 3, 3.2, 0, Math.PI * 2); cx.fill();
+    if (p.hat) {
+      cx.fillStyle = p.c;
+      cx.fillRect(p.x - 3.5, by - 6, 7, 2.2);
+    }
+  });
+
+  // Layer 5: Court-side LED Sponsor Banners
+  const banY = H * 0.215;
+  cx.fillStyle = "#090d16";
+  cx.fillRect(0, banY, W, 24);
+  const sponsors = ["WILSON", "HEAD", "BABOLAT", "YONEX", "DUNLOP", "ACE OPEN 2026"];
+  const scroll = (gs.t * 36) % 240;
+  cx.font = "bold 11px sans-serif";
+  cx.textAlign = "center";
+  for (let i = -1; i < 7; i++) {
+    const bx = i * 240 - scroll + 120;
+    const spName = sponsors[(i + sponsors.length) % sponsors.length];
+    const brCol = BRANDS[(i + BRANDS.length) % BRANDS.length].color;
+    cx.fillStyle = brCol;
+    cx.fillRect(bx - 60, banY + 4, 4, 16);
+    cx.fillStyle = "#e2e8f0";
+    cx.fillText(spName, bx, banY + 16);
+  }
+}
+
+function drawCourtAndNet(court) {
+  // Ground surround gradient
+  const sg = cx.createLinearGradient(0, H * 0.24, 0, H);
+  sg.addColorStop(0, court.surroundA);
+  sg.addColorStop(1, court.surroundB);
+  cx.fillStyle = sg;
+  cx.fillRect(0, H * 0.245, W, H * 0.755);
+
+  // Subtle mowed grass / court texture bands on surround
+  cx.fillStyle = "rgba(255,255,255,0.025)";
+  for (let y = -14; y <= 14; y += 2) {
+    if ((y / 2) % 2 === 0) {
+      const a = c2s(-10, y), b = c2s(10, y), c = c2s(10, y + 2), d = c2s(-10, y + 2);
+      cx.beginPath(); cx.moveTo(a.x, a.y); cx.lineTo(b.x, b.y); cx.lineTo(c.x, c.y); cx.lineTo(d.x, d.y); cx.closePath(); cx.fill();
+    }
+  }
+
+  // Main Playing Surface Polygon
+  const tl = c2s(-5.6, 12.1), tr = c2s(5.6, 12.1), br = c2s(5.6, -12.1), bl = c2s(-5.6, -12.1);
+  const cg = cx.createLinearGradient(0, tl.y, 0, bl.y);
+  cg.addColorStop(0, court.courtA);
+  cg.addColorStop(1, court.courtB);
+  cx.fillStyle = cg;
+  cx.beginPath();
+  cx.moveTo(tl.x, tl.y); cx.lineTo(tr.x, tr.y); cx.lineTo(br.x, br.y); cx.lineTo(bl.x, bl.y);
+  cx.closePath(); cx.fill();
+
+  // Court subtle sheen highlight in center
+  const hg = cx.createRadialGradient(W / 2, H * 0.56, 30, W / 2, H * 0.56, 420);
+  hg.addColorStop(0, court.night ? "rgba(165,180,252,0.14)" : "rgba(255,255,255,0.09)");
+  hg.addColorStop(1, "rgba(255,255,255,0)");
+  cx.fillStyle = hg;
+  cx.fill();
+
+  // Court marks (skids / dust)
+  courtMarks.forEach(m => {
+    const p = c2s(m.wx, m.wy, 0);
+    cx.globalAlpha = Math.max(0, m.life / m.maxLife);
+    cx.fillStyle = m.col;
+    cx.beginPath(); cx.ellipse(p.x, p.y, 6 * p.s, 2.5 * p.s, 0, 0, Math.PI * 2); cx.fill();
+  });
+  cx.globalAlpha = 1;
+
+  // Court Lines
+  cx.strokeStyle = court.lineCol;
+  if (court.night) { cx.shadowColor = "#818cf8"; cx.shadowBlur = 8; }
+  function cLine(x1, y1, x2, y2, w = 2.4) {
+    const a = c2s(x1, y1, 0), b = c2s(x2, y2, 0);
+    cx.lineWidth = w;
+    cx.beginPath(); cx.moveTo(a.x, a.y); cx.lineTo(b.x, b.y); cx.stroke();
+  }
+  // Baselines
+  cLine(-5.485, 11.885, 5.485, 11.885, 2.2);
+  cLine(-5.485, -11.885, 5.485, -11.885, 3.2);
+  // Doubles sidelines
+  cLine(-5.485, -11.885, -5.485, 11.885, 2.4);
+  cLine(5.485, -11.885, 5.485, 11.885, 2.4);
+  // Singles sidelines
+  cLine(-4.115, -11.885, -4.115, 11.885, 2.6);
+  cLine(4.115, -11.885, 4.115, 11.885, 2.6);
+  // Service lines
+  cLine(-4.115, 6.4, 4.115, 6.4, 2.4);
+  cLine(-4.115, -6.4, 4.115, -6.4, 2.6);
+  // Center service line
+  cLine(0, -6.4, 0, 6.4, 2.4);
+  // Center marks
+  cLine(0, 11.885, 0, 11.45, 2.4);
+  cLine(0, -11.885, 0, -11.45, 2.8);
+  cx.shadowBlur = 0;
+
+  // Umpire Chair (Left sideline at net)
+  const uc = c2s(-6.8, 0.2, 0);
+  const us = uc.s;
+  cx.save();
+  cx.translate(uc.x, uc.y);
+  // Chair shadow
+  cx.fillStyle = "rgba(0,0,0,0.25)";
+  cx.beginPath(); cx.ellipse(0, 2 * us, 16 * us, 5 * us, 0, 0, Math.PI * 2); cx.fill();
+  // Frame legs
+  cx.strokeStyle = "#cbd5e1"; cx.lineWidth = 3 * us;
+  cx.beginPath();
+  cx.moveTo(-10 * us, 0); cx.lineTo(-7 * us, -48 * us);
+  cx.moveTo(10 * us, 0); cx.lineTo(7 * us, -48 * us);
+  cx.stroke();
+  // Cute mini umpire
+  cx.fillStyle = "#1e3a8a"; rrect(-8 * us, -64 * us, 16 * us, 16 * us, 4 * us); cx.fill();
+  cx.fillStyle = "#fde68a"; cx.beginPath(); cx.arc(0, -72 * us, 8 * us, 0, Math.PI * 2); cx.fill();
+  cx.fillStyle = "#1d4ed8"; cx.beginPath(); cx.arc(0, -75 * us, 8 * us, Math.PI, Math.PI * 2); cx.fill();
+  // Tracking eyes
+  cx.fillStyle = "#0f172a";
+  const ex = gs.umpireLook * 2.5 * us;
+  cx.beginPath(); cx.arc(-2.5 * us + ex, -71 * us, 1.3 * us, 0, Math.PI * 2); cx.fill();
+  cx.beginPath(); cx.arc(2.5 * us + ex, -71 * us, 1.3 * us, 0, Math.PI * 2); cx.fill();
+  cx.restore();
+}
+
+function drawNet() {
+  const ripple = Math.sin(gs.t * 36) * gs.netRipple * 0.08;
+  // Net ground shadow
+  const nsL = c2s(-5.8, -0.35, 0), nsR = c2s(5.8, -0.35, 0);
+  const nbL = c2s(-5.8, 0, 0), nbR = c2s(5.8, 0, 0);
+  cx.fillStyle = "rgba(0,0,0,0.18)";
+  cx.beginPath();
+  cx.moveTo(nbL.x, nbL.y); cx.lineTo(nbR.x, nbR.y);
+  cx.lineTo(nsR.x, nsR.y); cx.lineTo(nsL.x, nsL.y);
+  cx.closePath(); cx.fill();
+
+  // Net posts
+  [-5.8, 5.8].forEach(px => {
+    const bot = c2s(px, 0, 0), top = c2s(px, 0, 1.09);
+    cx.fillStyle = "#334155";
+    cx.fillRect(bot.x - 4, top.y, 8, bot.y - top.y);
+    cx.fillStyle = "#94a3b8";
+    cx.fillRect(bot.x - 2, top.y, 3, bot.y - top.y);
+  });
+
+  // Net mesh
+  const cols = 28;
+  cx.strokeStyle = "rgba(241,245,249,0.42)";
+  cx.lineWidth = 1;
+  for (let i = 0; i <= cols; i++) {
+    const t = i / cols;
+    const x = -5.8 + 11.6 * t;
+    const nh = 0.914 + 0.156 * Math.abs(t - 0.5) * 2 + ripple * (1 - Math.abs(t - 0.5) * 2);
+    const bot = c2s(x, 0, 0), top = c2s(x, 0, nh);
+    cx.beginPath(); cx.moveTo(bot.x, bot.y); cx.lineTo(top.x, top.y); cx.stroke();
+  }
+  for (let row = 0.18; row < 0.9; row += 0.22) {
+    cx.beginPath();
+    for (let i = 0; i <= cols; i++) {
+      const t = i / cols;
+      const x = -5.8 + 11.6 * t;
+      const nh = Math.min(row, 0.914 + 0.156 * Math.abs(t - 0.5) * 2);
+      const p = c2s(x, 0, nh);
+      if (i === 0) cx.moveTo(p.x, p.y); else cx.lineTo(p.x, p.y);
+    }
+    cx.stroke();
+  }
+
+  // White Net Tape
+  cx.strokeStyle = "#ffffff";
+  cx.lineWidth = 3.5;
+  cx.beginPath();
+  for (let i = 0; i <= cols; i++) {
+    const t = i / cols;
+    const x = -5.8 + 11.6 * t;
+    const nh = 0.914 + 0.156 * Math.abs(t - 0.5) * 2 + ripple * (1 - Math.abs(t - 0.5) * 2);
+    const p = c2s(x, 0, nh);
+    if (i === 0) cx.moveTo(p.x, p.y); else cx.lineTo(p.x, p.y);
+  }
+  cx.stroke();
+
+  // Center strap
+  const cb = c2s(0, 0, 0), ct = c2s(0, 0, 0.914 + ripple);
+  cx.strokeStyle = "#f8fafc"; cx.lineWidth = 2.5;
+  cx.beginPath(); cx.moveTo(cb.x, cb.y); cx.lineTo(ct.x, ct.y); cx.stroke();
+}
+
+// ============================================================
+// RENDERING: CUTE CHIBI CHARACTER MODEL
+// ============================================================
+function drawCuteCharacter(ent, charInfo, racketInfo, isPlayer) {
+  const sp = c2s(ent.x, ent.y, 0);
+  const s = sp.s * 0.92;
+  const bob = Math.abs(Math.sin(ent.runCycle)) * 4.5 * s;
+  const legA = Math.sin(ent.runCycle) * 4.5 * s;
+
+  cx.save();
+  cx.translate(sp.x, sp.y);
+
+  // Ground shadow
+  cx.fillStyle = "rgba(0,0,0,0.28)";
+  cx.beginPath();
+  cx.ellipse(0, 3 * s, 21 * s, 6.5 * s, 0, 0, Math.PI * 2);
+  cx.fill();
+
+  // Happy celebration bounce
+  const celebY = ent.expr === "happy" ? Math.abs(Math.sin(gs.t * 10)) * 12 * s : 0;
+  cx.translate(0, -bob - celebY);
+
+  // Cute legs + sneakers
+  cx.fillStyle = charInfo.skin;
+  rrect(-9 * s, -10 * s + legA * 0.4, 6.5 * s, 12 * s, 3 * s); cx.fill();
+  rrect(2.5 * s, -10 * s - legA * 0.4, 6.5 * s, 12 * s, 3 * s); cx.fill();
+
+  // Shoes
+  cx.fillStyle = "#ffffff";
+  rrect(-11 * s, 0 + legA * 0.4, 9.5 * s, 5.5 * s, 2.5 * s); cx.fill();
+  rrect(1.5 * s, 0 - legA * 0.4, 9.5 * s, 5.5 * s, 2.5 * s); cx.fill();
+  cx.fillStyle = charInfo.outfitPrimary;
+  rrect(-11 * s, 2.5 * s + legA * 0.4, 9.5 * s, 2.5 * s, 1 * s); cx.fill();
+  rrect(1.5 * s, 2.5 * s - legA * 0.4, 9.5 * s, 2.5 * s, 1 * s); cx.fill();
+
+  // Tennis skirt / shorts
+  cx.fillStyle = charInfo.outfitSecondary;
+  cx.beginPath();
+  if (charInfo.hairStyle === "twintails" || charInfo.hairStyle === "buns") {
+    cx.moveTo(-14 * s, -16 * s); cx.lineTo(14 * s, -16 * s);
+    cx.lineTo(17 * s, -7 * s); cx.lineTo(-17 * s, -7 * s); cx.closePath();
+  } else {
+    cx.roundRect(-13 * s, -16 * s, 26 * s, 10 * s, 3 * s);
+  }
+  cx.fill();
+
+  // Cute Chibi Torso Jersey
+  const bg = cx.createLinearGradient(0, -36 * s, 0, -15 * s);
+  bg.addColorStop(0, charInfo.outfitPrimary);
+  bg.addColorStop(1, charInfo.accColor);
+  cx.fillStyle = bg;
+  rrect(-13 * s, -35 * s, 26 * s, 21 * s, 7 * s); cx.fill();
+
+  // Jersey collar / stripe
+  cx.fillStyle = "#ffffff";
+  rrect(-6 * s, -35 * s, 12 * s, 3 * s, 1.5 * s); cx.fill();
+
+  // Non-racket arm
+  cx.save();
+  cx.translate(-14 * s, -30 * s);
+  cx.rotate(0.35 + Math.sin(ent.runCycle) * 0.25);
+  cx.fillStyle = charInfo.skin;
+  rrect(-2.5 * s, 0, 5.5 * s, 14 * s, 2.5 * s); cx.fill();
+  cx.beginPath(); cx.arc(0, 14 * s, 3.5 * s, 0, Math.PI * 2); cx.fill();
+  cx.restore();
+
+  // Racket arm + Dynamic Branded Racket + Swing Slash
+  const swingPhase = ent.swing; // 1 -> 0
+  const swingDir = isPlayer ? -1 : 1;
+  const armRot = swingPhase > 0
+    ? (-0.8 + (1 - swingPhase) * 2.5) * swingDir * ent.facing
+    : (0.25 * ent.facing);
+
+  cx.save();
+  cx.translate(13 * s * ent.facing, -30 * s);
+  cx.rotate(armRot);
+
+  // Swing arc trail!
+  if (swingPhase > 0.25) {
+    const trailCol = ent.swingType === "topspin" ? "rgba(250,204,21,0.55)"
+      : ent.swingType === "slice" ? "rgba(56,189,248,0.55)"
+      : "rgba(255,255,255,0.55)";
+    cx.strokeStyle = trailCol;
+    cx.lineWidth = 7 * s * swingPhase;
+    cx.lineCap = "round";
+    cx.beginPath();
+    cx.arc(0, 0, 42 * s, -1.0, 0.8);
+    cx.stroke();
+  }
+
+  // Arm
+  cx.fillStyle = charInfo.skin;
+  rrect(-2.5 * s, 0, 5.5 * s, 14 * s, 2.5 * s); cx.fill();
+  cx.beginPath(); cx.arc(0, 14 * s, 3.5 * s, 0, Math.PI * 2); cx.fill();
+
+  // Racket in hand
+  drawRacketIcon(0, 32 * s, s * 0.56, Math.PI, racketInfo, false);
+  cx.restore();
+
+  // Cute Big Chibi Head
+  const headY = -52 * s;
+  const headR = 20 * s;
+
+  // Back hair (twintails or buns)
+  cx.fillStyle = charInfo.hairColor;
+  if (charInfo.hairStyle === "twintails") {
+    const bounce = Math.sin(gs.t * 8 + ent.runCycle) * 2.5 * s;
+    cx.beginPath(); cx.ellipse(-20 * s, headY + 4 * s + bounce, 6.5 * s, 13 * s, 0.35, 0, Math.PI * 2); cx.fill();
+    cx.beginPath(); cx.ellipse(20 * s, headY + 4 * s + bounce, 6.5 * s, 13 * s, -0.35, 0, Math.PI * 2); cx.fill();
+  } else if (charInfo.hairStyle === "buns") {
+    cx.beginPath(); cx.arc(-16 * s, headY - 15 * s, 8 * s, 0, Math.PI * 2); cx.fill();
+    cx.beginPath(); cx.arc(16 * s, headY - 15 * s, 8 * s, 0, Math.PI * 2); cx.fill();
+    // Cute ribbon bows
+    cx.fillStyle = charInfo.accColor;
+    cx.beginPath(); cx.arc(-16 * s, headY - 9 * s, 3.5 * s, 0, Math.PI * 2); cx.fill();
+    cx.beginPath(); cx.arc(16 * s, headY - 9 * s, 3.5 * s, 0, Math.PI * 2); cx.fill();
+  }
+
+  // Head skin with soft shading
+  const hg = cx.createRadialGradient(-4 * s, headY - 5 * s, 3 * s, 0, headY, headR);
+  hg.addColorStop(0, "#fff2e6");
+  hg.addColorStop(1, charInfo.skin);
+  cx.fillStyle = hg;
+  cx.beginPath(); cx.arc(0, headY, headR, 0, Math.PI * 2); cx.fill();
+
+  // Hair front bangs
+  cx.fillStyle = charInfo.hairColor;
+  cx.beginPath();
+  cx.arc(0, headY - 2 * s, headR + 0.5 * s, Math.PI * 0.92, Math.PI * 2.08);
+  cx.fill();
+  if (charInfo.hairStyle === "spiky") {
+    for (let k = -2; k <= 2; k++) {
+      cx.beginPath();
+      cx.moveTo(k * 6 * s - 4 * s, headY - 18 * s);
+      cx.lineTo(k * 6 * s, headY - 27 * s);
+      cx.lineTo(k * 6 * s + 4 * s, headY - 18 * s);
+      cx.fill();
+    }
+  }
+
+  // Accessory: Headband / Visor / Cap
+  if (charInfo.accessory === "headband" || charInfo.accessory === "visor") {
+    cx.fillStyle = charInfo.accColor;
+    rrect(-headR, headY - 11 * s, headR * 2, 5.5 * s, 2.5 * s); cx.fill();
+    if (charInfo.accessory === "visor" && isPlayer) {
+      cx.fillStyle = "rgba(255,255,255,0.65)";
+      rrect(-14 * s, headY - 7 * s, 28 * s, 3.5 * s, 2 * s); cx.fill();
+    }
+  } else if (charInfo.accessory === "cap") {
+    cx.fillStyle = charInfo.accColor;
+    cx.beginPath(); cx.arc(0, headY - 5 * s, headR + 1 * s, Math.PI, Math.PI * 2); cx.fill();
+    // Backwards cap brim
+    rrect(-9 * s, headY - 13 * s, 18 * s, 4 * s, 2 * s); cx.fill();
+  }
+
+  // Face: Only draw eyes & mouth when facing camera (or cute side profile for player back-view!)
+  if (!isPlayer) {
+    // Rosy cheeks
+    cx.fillStyle = "rgba(255,120,140,0.38)";
+    cx.beginPath(); cx.ellipse(-11 * s, headY + 5 * s, 4.2 * s, 2.6 * s, 0, 0, Math.PI * 2); cx.fill();
+    cx.beginPath(); cx.ellipse(11 * s, headY + 5 * s, 4.2 * s, 2.6 * s, 0, 0, Math.PI * 2); cx.fill();
+
+    const blink = (gs.t % 4.2) > 4.05;
+    if (ent.expr === "happy" || blink) {
+      cx.strokeStyle = charInfo.eyeColor; cx.lineWidth = 2.2 * s; cx.lineCap = "round";
+      cx.beginPath(); cx.arc(-6.5 * s, headY + 1 * s, 4 * s, Math.PI * 1.1, Math.PI * 1.9); cx.stroke();
+      cx.beginPath(); cx.arc(6.5 * s, headY + 1 * s, 4 * s, Math.PI * 1.1, Math.PI * 1.9); cx.stroke();
+    } else if (ent.expr === "oops") {
+      cx.strokeStyle = charInfo.eyeColor; cx.lineWidth = 2 * s;
+      // > < eyes
+      cx.beginPath();
+      cx.moveTo(-9 * s, headY - 2 * s); cx.lineTo(-4 * s, headY + 1 * s); cx.lineTo(-9 * s, headY + 4 * s);
+      cx.moveTo(9 * s, headY - 2 * s); cx.lineTo(4 * s, headY + 1 * s); cx.lineTo(9 * s, headY + 4 * s);
+      cx.stroke();
+    } else {
+      // Big anime chibi eyes
+      [-6.8 * s, 6.8 * s].forEach(ex => {
+        cx.fillStyle = "#ffffff";
+        cx.beginPath(); cx.ellipse(ex, headY, 4.6 * s, 5.4 * s, 0, 0, Math.PI * 2); cx.fill();
+        cx.fillStyle = charInfo.eyeColor;
+        cx.beginPath(); cx.arc(ex, headY + 0.6 * s, 3.2 * s, 0, Math.PI * 2); cx.fill();
+        cx.fillStyle = "#ffffff";
+        cx.beginPath(); cx.arc(ex - 1.2 * s, headY - 1.2 * s, 1.3 * s, 0, Math.PI * 2); cx.fill();
+        cx.beginPath(); cx.arc(ex + 1.1 * s, headY + 1.5 * s, 0.7 * s, 0, Math.PI * 2); cx.fill();
+      });
+    }
+
+    // Mouth
+    cx.strokeStyle = "#be5b4c"; cx.lineWidth = 1.8 * s; cx.lineCap = "round";
+    if (ent.expr === "focus") {
+      cx.fillStyle = "#fb7185";
+      cx.beginPath(); cx.arc(0, headY + 8 * s, 2.8 * s, 0, Math.PI * 2); cx.fill();
+    } else {
+      cx.beginPath(); cx.arc(0, headY + 7 * s, 3.2 * s, 0.15 * Math.PI, 0.85 * Math.PI); cx.stroke();
+    }
+  } else {
+    // Player seen from behind: draw cute full back hair + ears + headband knot!
+    cx.fillStyle = charInfo.skin;
+    cx.beginPath(); cx.arc(-headR + 1 * s, headY + 2 * s, 3.5 * s, 0, Math.PI * 2); cx.fill();
+    cx.beginPath(); cx.arc(headR - 1 * s, headY + 2 * s, 3.5 * s, 0, Math.PI * 2); cx.fill();
+    cx.fillStyle = charInfo.hairColor;
+    cx.beginPath(); cx.arc(0, headY - 1 * s, headR, 0, Math.PI * 2); cx.fill();
+    // Re-draw headband or cap over back of head
+    if (charInfo.accessory === "headband" || charInfo.accessory === "visor") {
+      cx.fillStyle = charInfo.accColor;
+      rrect(-headR, headY - 6 * s, headR * 2, 5.5 * s, 2 * s); cx.fill();
+    } else if (charInfo.accessory === "cap") {
+      cx.fillStyle = charInfo.accColor;
+      cx.beginPath(); cx.arc(0, headY - 3 * s, headR + 0.5 * s, Math.PI * 0.9, Math.PI * 2.1); cx.fill();
+      rrect(-10 * s, headY - 3 * s, 20 * s, 4 * s, 2 * s); cx.fill();
+    }
+    // Cute expression badge above player head when happy or oops!
+    if (ent.expr === "happy") {
+      cx.font = `bold ${Math.round(16 * s)}px sans-serif`;
+      cx.textAlign = "center";
+      cx.fillText("✨", 0, headY - 28 * s);
+    } else if (ent.expr === "oops") {
+      cx.font = `bold ${Math.round(16 * s)}px sans-serif`;
+      cx.textAlign = "center";
+      cx.fillText("💦", 18 * s, headY - 18 * s);
+    }
+  }
+
+  cx.restore();
+}
+
+// ============================================================
+// RENDERING: BALL & SWEET SPOT TIMING RING
+// ============================================================
+function drawBall() {
+  if (!ball.active && gs.state !== STATE.SERVING) return;
+
+  // Motion ribbon trail
+  for (let i = 1; i < ball.trail.length; i++) {
+    const t0 = c2s(ball.trail[i - 1].x, ball.trail[i - 1].y, ball.trail[i - 1].z);
+    const t1 = c2s(ball.trail[i].x, ball.trail[i].y, ball.trail[i].z);
+    const alpha = (i / ball.trail.length) * 0.55;
+    const tp = ball.trail[i].type;
+    cx.strokeStyle = tp === "topspin" ? `rgba(250,204,21,${alpha})`
+      : tp === "slice" ? `rgba(56,189,248,${alpha})`
+      : tp === "lob" ? `rgba(167,139,250,${alpha})`
+      : `rgba(217,249,157,${alpha})`;
+    cx.lineWidth = Math.max(1.5, 9 * t1.s * (i / ball.trail.length));
+    cx.lineCap = "round";
+    cx.beginPath(); cx.moveTo(t0.x, t0.y); cx.lineTo(t1.x, t1.y); cx.stroke();
+  }
+
+  // Ground shadow (scales & fades slightly with altitude z)
+  const sh = c2s(ball.x, ball.y, 0);
+  const shScale = Math.max(0.4, 1 - ball.z * 0.14);
+  cx.fillStyle = `rgba(0,0,0,${Math.max(0.1, 0.34 - ball.z * 0.05)})`;
+  cx.beginPath();
+  cx.ellipse(sh.x, sh.y, 9.5 * sh.s * shScale, 3.6 * sh.s * shScale, 0, 0, Math.PI * 2);
+  cx.fill();
+
+  // Sweet-spot indicator ring when incoming ball is near player!
+  if (gs.state === STATE.PLAY && ball.active && ball.lastHitBy === 1 && ball.y < 1.0) {
+    const r = currentRacket();
+    const reach = 1.65 + (r.sweet / 100) * 0.95;
+    const dist = Math.hypot(ball.x - player.x, ball.y - player.y);
+    if (dist < reach * 1.45) {
+      const inSweet = dist < reach * 0.55;
+      const inReach = dist <= reach;
+      cx.strokeStyle = inSweet ? "#fde047" : inReach ? "#4ade80" : "rgba(255,255,255,0.45)";
+      cx.lineWidth = inSweet ? 3 : 2;
+      cx.beginPath();
+      cx.ellipse(sh.x, sh.y, (16 + Math.max(0, dist - 0.5) * 8) * sh.s, 7 * sh.s, 0, 0, Math.PI * 2);
+      cx.stroke();
+    }
+  }
+
+  // 3D Ball sphere
+  const bp = c2s(ball.x, ball.y, ball.z);
+  const br = Math.max(4.2, 8.8 * bp.s);
+  const bg = cx.createRadialGradient(bp.x - br * 0.32, bp.y - br * 0.32, br * 0.1, bp.x, bp.y, br);
+  bg.addColorStop(0, "#f7fee7");
+  bg.addColorStop(0.55, "#bef264");
+  bg.addColorStop(1, "#65a30d");
+  cx.fillStyle = bg;
+  cx.beginPath(); cx.arc(bp.x, bp.y, br, 0, Math.PI * 2); cx.fill();
+
+  // Spinning seam
+  cx.strokeStyle = "rgba(255,255,255,0.75)";
+  cx.lineWidth = Math.max(1, br * 0.14);
+  cx.beginPath();
+  cx.arc(bp.x, bp.y, br * 0.68, ball.rot, ball.rot + Math.PI * 0.85);
+  cx.stroke();
+}
+
+// ============================================================
+// RENDERING: IN-GAME BROADCAST HUD & OVERLAYS
+// ============================================================
+function drawMatchHUD() {
+  const brand = currentBrand();
+  const racket = currentRacket();
+  const cpuBrand = BRANDS[cpu.brandIdx];
+
+  // Top-left TV Scoreboard Card
+  cx.save();
+  cx.fillStyle = "rgba(10, 15, 30, 0.84)";
+  rrect(18, 14, 345, 76, 10); cx.fill();
+  cx.strokeStyle = "rgba(255,255,255,0.14)"; cx.lineWidth = 1;
+  rrect(18, 14, 345, 76, 10); cx.stroke();
+
+  // Header strip
+  cx.fillStyle = "rgba(255,255,255,0.06)";
+  rrect(18, 14, 345, 20, [10, 10, 0, 0]); cx.fill();
+  cx.font = "bold 10px sans-serif"; cx.fillStyle = "#94a3b8"; cx.textAlign = "left";
+  cx.fillText(`${currentCourt().sub.toUpperCase()}  ·  ${gs.tiebreak ? "TIEBREAK" : `${gs.targetGames} GAMES SET`}`, 28, 28);
+  cx.textAlign = "right";
+  cx.fillText("GAMES      PTS", 345, 28);
+
+  // Player row
+  cx.fillStyle = brand.color;
+  cx.fillRect(26, 40, 4, 18);
+  if (gs.serving === 0) {
+    cx.fillStyle = "#fde047";
+    cx.beginPath(); cx.arc(38, 49, 3.5, 0, Math.PI * 2); cx.fill();
+  }
+  cx.font = "bold 14px sans-serif"; cx.textAlign = "left"; cx.fillStyle = "#ffffff";
+  cx.fillText(currentChar().name.split(" ")[0], 48, 54);
+  cx.font = "11px sans-serif"; cx.fillStyle = "#94a3b8";
+  cx.fillText(`${brand.name} ${racket.series}`, 110, 54);
+
+  // CPU row
+  cx.fillStyle = cpuBrand.color;
+  cx.fillRect(26, 64, 4, 18);
+  if (gs.serving === 1) {
+    cx.fillStyle = "#fde047";
+    cx.beginPath(); cx.arc(38, 73, 3.5, 0, Math.PI * 2); cx.fill();
+  }
+  cx.font = "bold 14px sans-serif"; cx.fillStyle = "#e2e8f0";
+  cx.fillText(CHARACTERS[cpu.charIdx].name.split(" ")[0], 48, 78);
+  cx.font = "11px sans-serif"; cx.fillStyle = "#94a3b8";
+  cx.fillText(`${cpuBrand.name} AI`, 110, 78);
+
+  // Scores
+  cx.font = "bold 16px monospace"; cx.textAlign = "center";
+  cx.fillStyle = "#f8fafc";
+  cx.fillText(gs.pGames[0], 266, 54);
+  cx.fillText(gs.pGames[1], 266, 78);
+
+  cx.fillStyle = "#38bdf8";
+  cx.fillText(getScoreLabel(0), 328, 54);
+  cx.fillStyle = "#fb7185";
+  cx.fillText(getScoreLabel(1), 328, 78);
+  cx.restore();
+
+  // Top-right Live Telemetry & Quick Buttons
+  cx.save();
+  if (gs.lastShotSpeed > 0) {
+    cx.fillStyle = "rgba(10,15,30,0.8)";
+    rrect(W - 310, 14, 175, 44, 10); cx.fill();
+    cx.strokeStyle = "rgba(255,255,255,0.12)"; rrect(W - 310, 14, 175, 44, 10); cx.stroke();
+    cx.font = "bold 16px monospace"; cx.fillStyle = "#fde047"; cx.textAlign = "left";
+    cx.fillText(`${gs.lastShotSpeed} km/h`, W - 296, 36);
+    cx.font = "11px sans-serif"; cx.fillStyle = "#cbd5e1";
+    cx.fillText(`${gs.lastShotType} · ${gs.rallyCount}拍拉锯`, W - 296, 51);
+  }
+
+  // Mute & Gear buttons
+  const btnMute = { x: W - 122, y: 14, w: 48, h: 36 };
+  const btnPause = { x: W - 66, y: 14, w: 48, h: 36 };
+  [
+    { b: btnMute, lbl: gs.muted ? "🔇" : "🔊", fn: () => { gs.muted = !gs.muted; } },
+    { b: btnPause, lbl: "⚙️", fn: () => { gs.state = STATE.PAUSED; sfxMenu(); } }
+  ].forEach(it => {
+    const hov = pointIn(mouse.x, mouse.y, it.b.x, it.b.y, it.b.w, it.b.h);
+    cx.fillStyle = hov ? "rgba(51,65,85,0.9)" : "rgba(15,23,42,0.82)";
+    rrect(it.b.x, it.b.y, it.b.w, it.b.h, 8); cx.fill();
+    cx.strokeStyle = "rgba(255,255,255,0.18)"; rrect(it.b.x, it.b.y, it.b.w, it.b.h, 8); cx.stroke();
+    cx.font = "16px sans-serif"; cx.textAlign = "center"; cx.fillStyle = "#fff";
+    cx.fillText(it.lbl, it.b.x + it.b.w / 2, it.b.y + 24);
+    registerZone(it.b.x, it.b.y, it.b.w, it.b.h, it.fn);
+  });
+  cx.restore();
+
+  // Bottom Controls Bar
+  cx.fillStyle = "rgba(10,15,30,0.72)";
+  rrect(W / 2 - 335, H - 36, 670, 28, 14); cx.fill();
+  cx.font = "12px sans-serif"; cx.fillStyle = "#cbd5e1"; cx.textAlign = "center";
+  cx.fillText("WASD/方向键 移动   |   Z 平击   |   X 上旋   |   C 切削   |   V 挑高   |   ESC 暂停", W / 2, H - 18);
+
+  // Serve Power Bar
+  if (gs.state === STATE.SERVING) {
+    if (gs.serving === 0) {
+      cx.save();
+      cx.fillStyle = "rgba(10,15,30,0.85)";
+      rrect(W / 2 - 140, H - 94, 280, 44, 10); cx.fill();
+      cx.strokeStyle = "rgba(255,255,255,0.2)"; rrect(W / 2 - 140, H - 94, 280, 44, 10); cx.stroke();
+      cx.font = "bold 12px sans-serif"; cx.fillStyle = "#fde047"; cx.textAlign = "center";
+      cx.fillText(gs.faults === 0 ? "⚡ 第一发球 · 按 Z / X / C 发球" : "⚠️ 第二发球 · 稳健控制!", W / 2, H - 76);
+
+      cx.fillStyle = "rgba(255,255,255,0.12)";
+      rrect(W / 2 - 120, H - 66, 240, 10, 5); cx.fill();
+      const pg = cx.createLinearGradient(W / 2 - 120, 0, W / 2 + 120, 0);
+      pg.addColorStop(0, "#4ade80"); pg.addColorStop(0.65, "#facc15"); pg.addColorStop(1, "#ef4444");
+      cx.fillStyle = pg;
+      rrect(W / 2 - 120, H - 66, 240 * gs.servePow, 10, 5); cx.fill();
+      cx.restore();
+    } else {
+      cx.fillStyle = "rgba(10,15,30,0.75)";
+      rrect(W / 2 - 110, H - 80, 220, 32, 16); cx.fill();
+      cx.font = "bold 13px sans-serif"; cx.fillStyle = "#e2e8f0"; cx.textAlign = "center";
+      cx.fillText("对手准备发球中...", W / 2, H - 60);
+    }
+  }
+
+  // Dramatic Callout Banner ("ACE!", "OUT!", "GAME YOU!")
+  if (gs.calloutTimer > 0) {
+    const a = Math.min(1, gs.calloutTimer * 3);
+    cx.save();
+    cx.globalAlpha = a;
+    cx.fillStyle = "rgba(8, 12, 24, 0.82)";
+    rrect(W / 2 - 180, H * 0.34, 360, 88, 16); cx.fill();
+    cx.strokeStyle = gs.calloutColor; cx.lineWidth = 2;
+    rrect(W / 2 - 180, H * 0.34, 360, 88, 16); cx.stroke();
+
+    cx.font = "bold 32px sans-serif"; cx.textAlign = "center";
+    cx.fillStyle = gs.calloutColor;
+    cx.fillText(gs.callout, W / 2, H * 0.34 + 44);
+    if (gs.calloutSub) {
+      cx.font = "15px sans-serif"; cx.fillStyle = "#e2e8f0";
+      cx.fillText(gs.calloutSub, W / 2, H * 0.34 + 70);
+    }
+    cx.restore();
+  }
+}
+
+// ============================================================
+// RENDERING: TITLE SCREEN (LIVE ANIMATED STADIUM PREVIEW)
+// ============================================================
+function drawTitleScreen() {
+  // Animated live court behind title!
+  const previewCourt = COURTS[Math.floor(gs.t * 0.15) % COURTS.length];
+  drawStadiumBackdrop(COURTS[0]);
+  drawCourtAndNet(COURTS[0]);
+  drawNet();
+
+  // Animated cute demo characters waving on court
+  const demoP = { x: -1.5 + Math.sin(gs.t * 1.4) * 2.2, y: -10.8, swing: Math.max(0, Math.sin(gs.t * 2.4)), swingType: "topspin", facing: 1, expr: "happy", runCycle: gs.t * 6 };
+  const demoC = { x: 1.5 - Math.sin(gs.t * 1.4) * 2.2, y: 10.8, swing: Math.max(0, -Math.sin(gs.t * 2.4)), swingType: "flat", facing: -1, expr: "happy", runCycle: gs.t * 6 };
+  drawCuteCharacter(demoC, CHARACTERS[2], BRANDS[2].rackets[1], false);
+  drawCuteCharacter(demoP, CHARACTERS[0], BRANDS[0].rackets[0], true);
+
+  // Dark glass overlay for rich title contrast
+  const ov = cx.createLinearGradient(0, 0, 0, H);
+  ov.addColorStop(0, "rgba(6, 10, 24, 0.72)");
+  ov.addColorStop(0.5, "rgba(10, 18, 40, 0.55)");
+  ov.addColorStop(1, "rgba(6, 10, 24, 0.88)");
+  cx.fillStyle = ov;
+  cx.fillRect(0, 0, W, H);
+
+  // Floating decorative rackets left & right
+  drawRacketIcon(155, H * 0.45 + Math.sin(gs.t * 1.8) * 14, 2.2, -0.35 + Math.sin(gs.t) * 0.08, BRANDS[0].rackets[1], true);
+  drawRacketIcon(W - 155, H * 0.45 + Math.cos(gs.t * 1.8) * 14, 2.2, 0.35 - Math.sin(gs.t) * 0.08, BRANDS[2].rackets[1], true);
+
+  // Badge
+  cx.fillStyle = "rgba(250, 204, 21, 0.16)";
+  rrect(W / 2 - 140, 118, 280, 30, 15); cx.fill();
+  cx.strokeStyle = "rgba(250, 204, 21, 0.5)"; cx.lineWidth = 1;
+  rrect(W / 2 - 140, 118, 280, 30, 15); cx.stroke();
+  cx.font = "bold 12px sans-serif"; cx.fillStyle = "#fde047"; cx.textAlign = "center";
+  cx.fillText("🎾 2026 真实主流球拍 · Q版大满贯单机版", W / 2, 138);
+
+  // Main Title
+  cx.save();
+  cx.font = "900 84px sans-serif"; cx.textAlign = "center";
+  cx.shadowColor = "rgba(56, 189, 248, 0.5)"; cx.shadowBlur = 30;
+  const tg = cx.createLinearGradient(W / 2 - 260, 180, W / 2 + 260, 260);
+  tg.addColorStop(0, "#ffffff"); tg.addColorStop(0.5, "#fde047"); tg.addColorStop(1, "#38bdf8");
+  cx.fillStyle = tg;
+  cx.fillText("ACE TENNIS", W / 2, 238);
+  cx.shadowBlur = 0;
+  cx.font = "bold 28px sans-serif"; cx.fillStyle = "#e2e8f0";
+  cx.fillText("王 牌 网 球", W / 2, 282);
+  cx.restore();
+
+  // Feature chips
+  const chips = [
+    "Wilson · HEAD · Babolat · YONEX · Dunlop",
+    "18款热门系列真实参数影响实战手感",
+    "4大可爱Q版人物 · 4种球场物理特性"
+  ];
+  chips.forEach((ch, i) => {
+    cx.font = "14px sans-serif"; cx.fillStyle = "#cbd5e1"; cx.textAlign = "center";
+    cx.fillText(ch, W / 2, 336 + i * 26);
+  });
+
+  // Start Button
+  const bx = W / 2 - 150, by = 450, bw = 300, bh = 62;
+  const hov = pointIn(mouse.x, mouse.y, bx, by, bw, bh);
+  const pulse = 1 + Math.sin(gs.t * 4) * 0.025;
+  cx.save();
+  cx.translate(W / 2, by + bh / 2);
+  cx.scale(hov ? 1.05 : pulse, hov ? 1.05 : pulse);
+  const bg = cx.createLinearGradient(-bw / 2, 0, bw / 2, 0);
+  bg.addColorStop(0, "#f59e0b"); bg.addColorStop(1, "#ef4444");
+  cx.fillStyle = bg;
+  cx.shadowColor = "rgba(245, 158, 11, 0.55)"; cx.shadowBlur = hov ? 26 : 16;
+  rrect(-bw / 2, -bh / 2, bw, bh, 31); cx.fill();
+  cx.shadowBlur = 0;
+  cx.font = "bold 22px sans-serif"; cx.fillStyle = "#ffffff"; cx.textAlign = "center";
+  cx.fillText("▶  进入装备库选拍", 0, 8);
+  cx.restore();
+
+  registerZone(bx, by, bw, bh, () => { sfxMenu(true); gs.state = STATE.EQUIP; });
+
+  cx.font = "13px sans-serif"; cx.fillStyle = "rgba(255,255,255,0.45)"; cx.textAlign = "center";
+  cx.fillText("按 ENTER / SPACE 或鼠标点击开始", W / 2, 550);
+}
+
+// ============================================================
+// RENDERING: RICH EQUIPMENT LOCKER & MATCH SETUP
+// ============================================================
+function drawEquipScreen() {
+  // Subtle animated court backdrop behind glassmorphic UI
+  drawStadiumBackdrop(currentCourt());
+  drawCourtAndNet(currentCourt());
+  drawNet();
+  cx.fillStyle = "rgba(8, 12, 26, 0.84)";
+  cx.fillRect(0, 0, W, H);
+
+  const brand = currentBrand();
+  const racket = currentRacket();
+
+  // Top Navigation Tabs
+  const tabs = [
+    { id: 0, label: "1. 装备库 · 品牌与球拍选择" },
+    { id: 1, label: "2. 角色 · 球场与比赛设置" }
+  ];
+  tabs.forEach((tb, i) => {
+    const tx = 40 + i * 310, ty = 22, tw = 290, th = 42;
+    const act = gs.equipTab === i;
+    const hov = pointIn(mouse.x, mouse.y, tx, ty, tw, th);
+    cx.fillStyle = act ? brand.color : hov ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.05)";
+    rrect(tx, ty, tw, th, 10); cx.fill();
+    cx.strokeStyle = act ? "#fff" : "rgba(255,255,255,0.12)";
+    rrect(tx, ty, tw, th, 10); cx.stroke();
+    cx.font = "bold 14px sans-serif"; cx.fillStyle = "#fff"; cx.textAlign = "center";
+    cx.fillText(tb.label, tx + tw / 2, ty + 26);
+    registerZone(tx, ty, tw, th, () => { gs.equipTab = i; sfxMenu(); });
+  });
+
+  // Start Match Top-Right CTA
+  const sx = W - 260, sy = 20, sw = 220, sh = 46;
+  const sHov = pointIn(mouse.x, mouse.y, sx, sy, sw, sh);
+  const sGrad = cx.createLinearGradient(sx, sy, sx + sw, sy);
+  sGrad.addColorStop(0, "#10b981"); sGrad.addColorStop(1, "#0ea5e9");
+  cx.fillStyle = sGrad;
+  cx.shadowColor = "rgba(16,185,129,0.5)"; cx.shadowBlur = sHov ? 20 : 10;
+  rrect(sx, sy, sw, sh, 12); cx.fill(); cx.shadowBlur = 0;
+  cx.font = "bold 16px sans-serif"; cx.fillStyle = "#fff"; cx.textAlign = "center";
+  cx.fillText("🎾 开始比赛 (ENTER)", sx + sw / 2, sy + 29);
+  registerZone(sx, sy, sw, sh, () => { sfxMenu(true); startMatch(); });
+
+  if (gs.equipTab === 0) {
+    // BRAND ROW
+    const bw = 212, bh = 74, gap = 15, bx0 = 40;
+    BRANDS.forEach((b, i) => {
+      const x = bx0 + i * (bw + gap), y = 82;
+      const sel = i === gs.brandIdx;
+      const hov = pointIn(mouse.x, mouse.y, x, y, bw, bh);
+      cx.fillStyle = sel ? "rgba(255,255,255,0.12)" : hov ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.03)";
+      rrect(x, y, bw, bh, 12); cx.fill();
+      cx.strokeStyle = sel ? b.color : "rgba(255,255,255,0.1)"; cx.lineWidth = sel ? 2.5 : 1;
+      rrect(x, y, bw, bh, 12); cx.stroke();
+      cx.fillStyle = b.color;
+      rrect(x, y, 7, bh, [12, 0, 0, 12]); cx.fill();
+
+      cx.font = "bold 20px sans-serif"; cx.textAlign = "left";
+      cx.fillStyle = sel ? "#fff" : "#cbd5e1";
+      cx.fillText(b.name, x + 20, y + 32);
+      cx.font = "12px sans-serif"; cx.fillStyle = "#94a3b8";
+      cx.fillText(`${b.cn} · ${b.rackets.length}款旗舰`, x + 20, y + 54);
+      registerZone(x, y, bw, bh, () => { gs.brandIdx = i; gs.racketIdx = 0; sfxMenu(); });
+    });
+
+    // LEFT COLUMN: RACKET SERIES CARDS
+    const listX = 40, listY = 176, cardW = 500, cardH = 114, cardGap = 14;
+    brand.rackets.forEach((r, i) => {
+      const y = listY + i * (cardH + cardGap);
+      const sel = i === gs.racketIdx;
+      const hov = pointIn(mouse.x, mouse.y, listX, y, cardW, cardH);
+      cx.fillStyle = sel ? "rgba(255,255,255,0.12)" : hov ? "rgba(255,255,255,0.07)" : "rgba(15,23,42,0.7)";
+      rrect(listX, y, cardW, cardH, 12); cx.fill();
+      cx.strokeStyle = sel ? brand.color : "rgba(255,255,255,0.09)"; cx.lineWidth = sel ? 2.2 : 1;
+      rrect(listX, y, cardW, cardH, 12); cx.stroke();
+
+      // Mini racket graphic
+      drawRacketIcon(listX + 42, y + 58, 0.85, -0.25, r, sel);
+
+      cx.font = "bold 18px sans-serif"; cx.textAlign = "left";
+      cx.fillStyle = sel ? "#ffffff" : "#cbd5e1";
+      cx.fillText(r.name, listX + 86, y + 30);
+
+      // Series Pill
+      cx.fillStyle = brand.color + "33";
+      rrect(listX + 275, y + 13, 100, 22, 11); cx.fill();
+      cx.font = "bold 11px sans-serif"; cx.fillStyle = brand.color; cx.textAlign = "center";
+      cx.fillText(`${r.series} 系列`, listX + 325, y + 28);
+
+      cx.font = "12px sans-serif"; cx.textAlign = "left"; cx.fillStyle = "#94a3b8";
+      cx.fillText(r.desc, listX + 86, y + 54);
+
+      // Real specs row
+      cx.font = "11px monospace"; cx.fillStyle = "#e2e8f0";
+      cx.fillText(`拍面 ${r.headSize}sq.in | 重 ${r.weight}g | 硬度 RA${r.stiffness} | 挥重 ${r.swingW}`, listX + 86, y + 77);
+      cx.font = "bold 11px sans-serif"; cx.fillStyle = "#4ade80";
+      cx.fillText(`⚡ 实战效果: ${r.perk}`, listX + 86, y + 98);
+
+      registerZone(listX, y, cardW, cardH, () => { gs.racketIdx = i; sfxMenu(); });
+    });
+
+    // RIGHT PANEL: 3D RACKET SHOWCASE + PENTAGON RADAR + SPEC BREAKDOWN
+    const px = 568, py = 176, pw = 592, ph = 524;
+    cx.fillStyle = "rgba(15, 23, 42, 0.85)";
+    rrect(px, py, pw, ph, 16); cx.fill();
+    cx.strokeStyle = "rgba(255,255,255,0.12)"; cx.lineWidth = 1;
+    rrect(px, py, pw, ph, 16); cx.stroke();
+
+    // Title in right panel
+    cx.font = "bold 24px sans-serif"; cx.fillStyle = "#fff"; cx.textAlign = "left";
+    cx.fillText(`${brand.name} ${racket.name}`, px + 28, py + 42);
+    cx.font = "13px sans-serif"; cx.fillStyle = "#94a3b8";
+    cx.fillText(`线床 ${racket.pattern} · 平衡点 ${racket.balance} · ${brand.tagline}`, px + 28, py + 66);
+
+    // Floating tilted Racket Showcase
+    const rx = px + 130, ry = py + 225;
+    const glowG = cx.createRadialGradient(rx, ry, 10, rx, ry, 120);
+    glowG.addColorStop(0, brand.glow); glowG.addColorStop(1, "rgba(0,0,0,0)");
+    cx.fillStyle = glowG; cx.beginPath(); cx.arc(rx, ry, 120, 0, Math.PI * 2); cx.fill();
+    drawRacketIcon(rx, ry + Math.sin(gs.t * 2) * 8, 2.55, Math.sin(gs.t * 1.2) * 0.14 - 0.18, racket, true);
+
+    // 5-Axis Radar Chart
+    const rcx = px + 410, rcy = py + 215, rr = 105;
+    const axes = [
+      { n: "力量", v: racket.power, c: "#f87171" },
+      { n: "旋转", v: racket.spin, c: "#facc15" },
+      { n: "控制", v: racket.control, c: "#4ade80" },
+      { n: "机动", v: racket.speed, c: "#38bdf8" },
+      { n: "甜区", v: racket.sweet, c: "#c084fc" }
+    ];
+    for (let lv = 0.25; lv <= 1; lv += 0.25) {
+      cx.strokeStyle = "rgba(255,255,255,0.1)"; cx.lineWidth = 1;
+      cx.beginPath();
+      for (let i = 0; i <= 5; i++) {
+        const a = -Math.PI / 2 + i * (Math.PI * 2 / 5);
+        const ax = rcx + Math.cos(a) * rr * lv, ay = rcy + Math.sin(a) * rr * lv;
+        if (i === 0) cx.moveTo(ax, ay); else cx.lineTo(ax, ay);
+      }
+      cx.stroke();
+    }
+    axes.forEach((_, i) => {
+      const a = -Math.PI / 2 + i * (Math.PI * 2 / 5);
+      cx.strokeStyle = "rgba(255,255,255,0.12)";
+      cx.beginPath(); cx.moveTo(rcx, rcy); cx.lineTo(rcx + Math.cos(a) * rr, rcy + Math.sin(a) * rr); cx.stroke();
+    });
+    cx.fillStyle = brand.color + "44";
+    cx.strokeStyle = brand.color; cx.lineWidth = 2.5;
+    cx.beginPath();
+    axes.forEach((ax, i) => {
+      const a = -Math.PI / 2 + i * (Math.PI * 2 / 5);
+      const v = ax.v / 100;
+      const vx = rcx + Math.cos(a) * rr * v, vy = rcy + Math.sin(a) * rr * v;
+      if (i === 0) cx.moveTo(vx, vy); else cx.lineTo(vx, vy);
+    });
+    cx.closePath(); cx.fill(); cx.stroke();
+
+    axes.forEach((ax, i) => {
+      const a = -Math.PI / 2 + i * (Math.PI * 2 / 5);
+      const v = ax.v / 100;
+      const vx = rcx + Math.cos(a) * rr * v, vy = rcy + Math.sin(a) * rr * v;
+      cx.fillStyle = ax.c; cx.beginPath(); cx.arc(vx, vy, 5, 0, Math.PI * 2); cx.fill();
+      const lx = rcx + Math.cos(a) * (rr + 28), ly = rcy + Math.sin(a) * (rr + 28);
+      cx.font = "bold 12px sans-serif"; cx.textAlign = "center"; cx.fillStyle = ax.c;
+      cx.fillText(`${ax.n} ${ax.v}`, lx, ly + 4);
+    });
+
+    // Bottom Spec Bars in Showcase
+    axes.forEach((ax, i) => {
+      const bx = px + 28 + (i % 2) * 276;
+      const by = py + 372 + Math.floor(i / 2) * 44;
+      cx.font = "bold 12px sans-serif"; cx.textAlign = "left"; cx.fillStyle = "#cbd5e1";
+      cx.fillText(`${ax.n}`, bx, by);
+      cx.textAlign = "right"; cx.fillStyle = ax.c;
+      cx.fillText(`${ax.v}/100`, bx + 250, by);
+      cx.fillStyle = "rgba(255,255,255,0.08)";
+      rrect(bx, by + 7, 250, 10, 5); cx.fill();
+      cx.fillStyle = ax.c;
+      rrect(bx, by + 7, 250 * (ax.v / 100), 10, 5); cx.fill();
+    });
+  } else {
+    // TAB 2: CHARACTERS + COURTS + DIFFICULTY + MATCH LENGTH
+    // Characters Row
+    cx.font = "bold 18px sans-serif"; cx.fillStyle = "#fff"; cx.textAlign = "left";
+    cx.fillText("选择你的可爱选手 CHARACTER", 40, 106);
+
+    CHARACTERS.forEach((ch, i) => {
+      const x = 40 + i * 284, y = 122, w = 266, h = 195;
+      const sel = i === gs.charIdx;
+      const hov = pointIn(mouse.x, mouse.y, x, y, w, h);
+      cx.fillStyle = sel ? "rgba(255,255,255,0.13)" : hov ? "rgba(255,255,255,0.07)" : "rgba(15,23,42,0.75)";
+      rrect(x, y, w, h, 14); cx.fill();
+      cx.strokeStyle = sel ? ch.outfitPrimary : "rgba(255,255,255,0.1)"; cx.lineWidth = sel ? 2.5 : 1;
+      rrect(x, y, w, h, 14); cx.stroke();
+
+      // Draw front-facing cute character preview!
+      cx.save();
+      const previewEnt = { x: 0, y: 0, swing: sel ? Math.abs(Math.sin(gs.t * 3)) * 0.4 : 0, swingType: "topspin", facing: 1, expr: sel ? "happy" : "normal", runCycle: sel ? gs.t * 5 : 0 };
+      // Temporarily map directly by drawing inside translate instead of c2s:
+      // Let's render a mini avatar portrait using canvas transform
+      cx.translate(x + w / 2, y + 114);
+      cx.scale(1.1, 1.1);
+      // Draw mini chibi head + body directly
+      cx.fillStyle = ch.outfitPrimary;
+      rrect(-14, -32, 28, 22, 7); cx.fill();
+      cx.fillStyle = ch.hairColor;
+      if (ch.hairStyle === "twintails") {
+        cx.beginPath(); cx.ellipse(-20, -48, 6, 12, 0.3, 0, Math.PI * 2); cx.fill();
+        cx.beginPath(); cx.ellipse(20, -48, 6, 12, -0.3, 0, Math.PI * 2); cx.fill();
+      } else if (ch.hairStyle === "buns") {
+        cx.beginPath(); cx.arc(-16, -65, 7, 0, Math.PI * 2); cx.fill();
+        cx.beginPath(); cx.arc(16, -65, 7, 0, Math.PI * 2); cx.fill();
+      }
+      cx.fillStyle = ch.skin;
+      cx.beginPath(); cx.arc(0, -50, 19, 0, Math.PI * 2); cx.fill();
+      cx.fillStyle = ch.hairColor;
+      cx.beginPath(); cx.arc(0, -52, 19.5, Math.PI * 0.92, Math.PI * 2.08); cx.fill();
+      cx.fillStyle = ch.accColor;
+      rrect(-19, -60, 38, 5, 2.5); cx.fill();
+      cx.fillStyle = ch.eyeColor;
+      cx.beginPath(); cx.arc(-6.5, -49, 3.2, 0, Math.PI * 2); cx.fill();
+      cx.beginPath(); cx.arc(6.5, -49, 3.2, 0, Math.PI * 2); cx.fill();
+      cx.fillStyle = "#fff";
+      cx.beginPath(); cx.arc(-7.5, -50.2, 1.2, 0, Math.PI * 2); cx.fill();
+      cx.beginPath(); cx.arc(5.5, -50.2, 1.2, 0, Math.PI * 2); cx.fill();
+      cx.fillStyle = "rgba(255,120,140,0.4)";
+      cx.beginPath(); cx.ellipse(-11, -44, 3.8, 2.2, 0, 0, Math.PI * 2); cx.fill();
+      cx.beginPath(); cx.ellipse(11, -44, 3.8, 2.2, 0, 0, Math.PI * 2); cx.fill();
+      cx.strokeStyle = "#be5b4c"; cx.lineWidth = 1.6;
+      cx.beginPath(); cx.arc(0, -43, 3, 0.2, Math.PI - 0.2); cx.stroke();
+      cx.restore();
+
+      cx.font = "bold 16px sans-serif"; cx.textAlign = "center";
+      cx.fillStyle = sel ? "#fff" : "#cbd5e1";
+      cx.fillText(ch.name, x + w / 2, y + 148);
+      cx.font = "12px sans-serif"; cx.fillStyle = ch.outfitPrimary;
+      cx.fillText(ch.title, x + w / 2, y + 166);
+      cx.font = "11px sans-serif"; cx.fillStyle = "#94a3b8";
+      cx.fillText(ch.desc, x + w / 2, y + 184);
+
+      registerZone(x, y, w, h, () => { gs.charIdx = i; sfxMenu(); });
+    });
+
+    // Courts Row
+    cx.font = "bold 18px sans-serif"; cx.fillStyle = "#fff"; cx.textAlign = "left";
+    cx.fillText("选择比赛场地 COURT SURFACE", 40, 355);
+
+    COURTS.forEach((ct, i) => {
+      const x = 40 + i * 284, y = 370, w = 266, h = 132;
+      const sel = i === gs.courtIdx;
+      const hov = pointIn(mouse.x, mouse.y, x, y, w, h);
+      cx.fillStyle = sel ? "rgba(255,255,255,0.13)" : hov ? "rgba(255,255,255,0.07)" : "rgba(15,23,42,0.75)";
+      rrect(x, y, w, h, 14); cx.fill();
+      cx.strokeStyle = sel ? "#38bdf8" : "rgba(255,255,255,0.1)"; cx.lineWidth = sel ? 2.5 : 1;
+      rrect(x, y, w, h, 14); cx.stroke();
+
+      // Mini court swatch
+      const swG = cx.createLinearGradient(x + 16, y + 14, x + w - 16, y + 66);
+      swG.addColorStop(0, ct.courtA); swG.addColorStop(1, ct.courtB);
+      cx.fillStyle = swG;
+      rrect(x + 16, y + 14, w - 32, 48, 8); cx.fill();
+      cx.strokeStyle = ct.lineCol; cx.lineWidth = 1.5;
+      cx.strokeRect(x + 36, y + 20, w - 72, 36);
+      cx.beginPath(); cx.moveTo(x + w / 2, y + 20); cx.lineTo(x + w / 2, y + 56); cx.stroke();
+
+      cx.font = "bold 16px sans-serif"; cx.textAlign = "left"; cx.fillStyle = "#fff";
+      cx.fillText(ct.name, x + 18, y + 84);
+      cx.font = "11px sans-serif"; cx.fillStyle = "#94a3b8"; cx.textAlign = "right";
+      cx.fillText(ct.sub, x + w - 18, y + 84);
+      cx.textAlign = "left"; cx.fillStyle = "#cbd5e1"; cx.font = "12px sans-serif";
+      cx.fillText(ct.desc, x + 18, y + 110);
+
+      registerZone(x, y, w, h, () => { gs.courtIdx = i; sfxMenu(); });
+    });
+
+    // Difficulty & Match Length
+    cx.font = "bold 18px sans-serif"; cx.fillStyle = "#fff"; cx.textAlign = "left";
+    cx.fillText("AI 难度与局数 DIFFICULTY", 40, 540);
+
+    DIFFS.forEach((df, i) => {
+      const x = 40 + i * 284, y = 556, w = 266, h = 112;
+      const sel = i === gs.diffIdx;
+      const hov = pointIn(mouse.x, mouse.y, x, y, w, h);
+      cx.fillStyle = sel ? "rgba(255,255,255,0.13)" : hov ? "rgba(255,255,255,0.07)" : "rgba(15,23,42,0.75)";
+      rrect(x, y, w, h, 14); cx.fill();
+      cx.strokeStyle = sel ? df.color : "rgba(255,255,255,0.1)"; cx.lineWidth = sel ? 2.5 : 1;
+      rrect(x, y, w, h, 14); cx.stroke();
+
+      cx.font = "bold 17px sans-serif"; cx.fillStyle = df.color; cx.textAlign = "left";
+      cx.fillText(`${df.name}  ${df.stars}`, x + 18, y + 40);
+      cx.font = "12px sans-serif"; cx.fillStyle = "#cbd5e1";
+      cx.fillText(df.desc, x + 18, y + 72);
+
+      registerZone(x, y, w, h, () => { gs.diffIdx = i; sfxMenu(); });
+    });
+
+    // Match Format Selector (4th card on bottom row)
+    const fx = 40 + 3 * 284, fy = 556, fw = 266, fh = 112;
+    cx.fillStyle = "rgba(15,23,42,0.75)";
+    rrect(fx, fy, fw, fh, 14); cx.fill();
+    cx.strokeStyle = "rgba(255,255,255,0.14)"; rrect(fx, fy, fw, fh, 14); cx.stroke();
+    cx.font = "bold 16px sans-serif"; cx.fillStyle = "#fff"; cx.textAlign = "left";
+    cx.fillText("赛制 · 获胜局数", fx + 18, fy + 34);
+    [4, 6].forEach((gCount, gi) => {
+      const gx = fx + 18 + gi * 118, gy = fy + 52, gw = 110, gh = 42;
+      const gSel = gs.targetGames === gCount;
+      cx.fillStyle = gSel ? "#38bdf8" : "rgba(255,255,255,0.08)";
+      rrect(gx, gy, gw, gh, 8); cx.fill();
+      cx.font = "bold 14px sans-serif"; cx.textAlign = "center";
+      cx.fillStyle = gSel ? "#0f172a" : "#e2e8f0";
+      cx.fillText(`${gCount} 局单盘`, gx + gw / 2, gy + 26);
+      registerZone(gx, gy, gw, gh, () => { gs.targetGames = gCount; sfxMenu(); });
+    });
+  }
+
+  // Bottom quick bar
+  cx.font = "12px sans-serif"; cx.fillStyle = "#94a3b8"; cx.textAlign = "center";
+  cx.fillText("鼠标点击选择  |  TAB 切换标签页  |  方向键/WASD 浏览  |  ENTER 开始比赛", W / 2, H - 20);
+}
+
+// ============================================================
+// RENDERING: PAUSE & GAMEOVER MODALS
+// ============================================================
+function drawPauseModal() {
+  cx.fillStyle = "rgba(6, 10, 22, 0.72)";
+  cx.fillRect(0, 0, W, H);
+  cx.fillStyle = "rgba(15, 23, 42, 0.95)";
+  rrect(W / 2 - 190, H / 2 - 140, 380, 280, 18); cx.fill();
+  cx.strokeStyle = "rgba(255,255,255,0.18)"; rrect(W / 2 - 190, H / 2 - 140, 380, 280, 18); cx.stroke();
+
+  cx.font = "bold 28px sans-serif"; cx.fillStyle = "#fff"; cx.textAlign = "center";
+  cx.fillText("比赛暂停 PAUSED", W / 2, H / 2 - 80);
+
+  const btns = [
+    { lbl: "▶ 继续比赛", col: "#10b981", fn: () => { gs.state = ball.active ? STATE.PLAY : STATE.SERVING; sfxMenu(); } },
+    { lbl: "🎒 更换球拍 / 场地", col: "#3b82f6", fn: () => { gs.state = STATE.EQUIP; sfxMenu(); } },
+    { lbl: "🔄 重新开局", col: "#f59e0b", fn: () => { startMatch(); sfxMenu(); } }
+  ];
+  btns.forEach((b, i) => {
+    const bx = W / 2 - 130, by = H / 2 - 36 + i * 56, bw = 260, bh = 44;
+    const hov = pointIn(mouse.x, mouse.y, bx, by, bw, bh);
+    cx.fillStyle = hov ? b.col : b.col + "cc";
+    rrect(bx, by, bw, bh, 10); cx.fill();
+    cx.font = "bold 15px sans-serif"; cx.fillStyle = "#fff";
+    cx.fillText(b.lbl, W / 2, by + 27);
+    registerZone(bx, by, bw, bh, b.fn);
+  });
+}
+
+function drawMatchOverModal() {
+  cx.fillStyle = "rgba(6, 10, 24, 0.82)";
+  cx.fillRect(0, 0, W, H);
+  cx.fillStyle = "rgba(15, 23, 42, 0.95)";
+  rrect(W / 2 - 250, H / 2 - 195, 500, 390, 20); cx.fill();
+  cx.strokeStyle = gs.pGames[0] > gs.pGames[1] ? "#fde047" : "#fb7185";
+  cx.lineWidth = 2;
+  rrect(W / 2 - 250, H / 2 - 195, 500, 390, 20); cx.stroke();
+
+  cx.font = "bold 34px sans-serif"; cx.textAlign = "center";
+  cx.fillStyle = gs.pGames[0] > gs.pGames[1] ? "#fde047" : "#fb7185";
+  cx.fillText(gs.matchMsg, W / 2, H / 2 - 125);
+
+  cx.font = "bold 46px monospace"; cx.fillStyle = "#fff";
+  cx.fillText(`${gs.pGames[0]}  :  ${gs.pGames[1]}`, W / 2, H / 2 - 64);
+
+  cx.font = "14px sans-serif"; cx.fillStyle = "#cbd5e1";
+  cx.fillText(`使用装备: ${currentBrand().name} ${currentRacket().name}  ·  ${currentCourt().name}`, W / 2, H / 2 - 22);
+  cx.fillText(`ACE球: ${gs.aces[0]}  |  制胜分: ${gs.winners[0]}  |  最长多拍: ${gs.maxRally} 拍`, W / 2, H / 2 + 10);
+
+  const b1 = { x: W / 2 - 150, y: H / 2 + 54, w: 300, h: 48 };
+  const b2 = { x: W / 2 - 150, y: H / 2 + 114, w: 300, h: 44 };
+  [
+    { b: b1, lbl: "🔄 再战一盘 REMATCH", col: "#10b981", fn: () => { startMatch(); sfxMenu(true); } },
+    { b: b2, lbl: "🎒 返回装备库", col: "#334155", fn: () => { gs.state = STATE.EQUIP; sfxMenu(); } }
+  ].forEach(it => {
+    const hov = pointIn(mouse.x, mouse.y, it.b.x, it.b.y, it.b.w, it.b.h);
+    cx.fillStyle = hov ? it.col : it.col + "dd";
+    rrect(it.b.x, it.b.y, it.b.w, it.b.h, 12); cx.fill();
+    cx.font = "bold 16px sans-serif"; cx.fillStyle = "#fff";
+    cx.fillText(it.lbl, W / 2, it.b.y + 30);
+    registerZone(it.b.x, it.b.y, it.b.w, it.b.h, it.fn);
+  });
+}
+
+// ============================================================
+// MASTER RENDER
+// ============================================================
+function render() {
+  gs.clickZones = [];
+  cx.clearRect(0, 0, W, H);
+
+  if (gs.state === STATE.TITLE) {
+    drawTitleScreen();
+    return;
+  }
+  if (gs.state === STATE.EQUIP) {
+    drawEquipScreen();
+    return;
+  }
+
+  cx.save();
+  if (gs.shake > 0) {
+    cx.translate((Math.random() - 0.5) * gs.shake, (Math.random() - 0.5) * gs.shake);
+  }
+
+  const court = currentCourt();
+  drawStadiumBackdrop(court);
+  drawCourtAndNet(court);
+
+  // Depth-sorted rendering: far CPU -> Net (or Ball if behind/in front of net) -> near Player
+  const cpuBrand = BRANDS[cpu.brandIdx];
+  drawCuteCharacter(cpu, CHARACTERS[cpu.charIdx], cpuBrand.rackets[cpu.racketIdx], false);
+
+  if (ball.y > 0) {
+    drawBall();
+    drawNet();
+  } else {
+    drawNet();
+    drawBall();
+  }
+
+  drawCuteCharacter(player, currentChar(), currentRacket(), true);
+
+  // Particles & Floating Texts
+  particles.forEach(p => {
+    const a = Math.max(0, p.life / p.maxLife);
+    cx.globalAlpha = a;
+    cx.fillStyle = p.color;
+    cx.beginPath(); cx.arc(p.x, p.y, p.size * a, 0, Math.PI * 2); cx.fill();
+  });
+  cx.globalAlpha = 1;
+
+  floatingTexts.forEach(f => {
+    const a = Math.min(1, (f.life / f.maxLife) * 1.4);
+    cx.globalAlpha = a;
+    cx.font = `bold ${f.size}px sans-serif`;
+    cx.textAlign = "center";
+    cx.fillStyle = "rgba(0,0,0,0.5)";
+    cx.fillText(f.text, f.x + 2, f.y + 2);
+    cx.fillStyle = f.color;
+    cx.fillText(f.text, f.x, f.y);
+  });
+  cx.globalAlpha = 1;
+
+  cx.restore();
+
+  drawMatchHUD();
+  if (gs.state === STATE.PAUSED) drawPauseModal();
+  if (gs.state === STATE.MATCH_OVER) drawMatchOverModal();
+}
+
+// ============================================================
+// LOOP
+// ============================================================
+let lastTime = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+  lastTime = now;
+  gs.dt = dt;
+
+  update(dt);
+  render();
+
+  if (mouse.clicked) {
+    // Check top-most clickable zone first
+    for (let i = gs.clickZones.length - 1; i >= 0; i--) {
+      const z = gs.clickZones[i];
+      if (pointIn(mouse.x, mouse.y, z.x, z.y, z.w, z.h)) {
+        z.fn();
+        break;
+      }
+    }
+    mouse.clicked = false;
+  }
+
+  for (const k in keys) prevKeys[k] = keys[k];
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
 </script>
 </body>
 </html>
